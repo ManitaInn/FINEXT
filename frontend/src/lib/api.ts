@@ -1,0 +1,229 @@
+export type UUID = string;
+export type DecimalInput = string | number;
+export type DecimalValue = string | number;
+
+export type PaymentMethod = "cash" | "bank" | "mobile_wallet";
+export type TransactionType =
+  | "sale"
+  | "customer_payment"
+  | "operating_expense"
+  | "inventory_purchase"
+  | "inventory_sold"
+  | "supplier_payment"
+  | "fixed_asset_purchase"
+  | "loan_received"
+  | "loan_repayment"
+  | "loan_interest_payment"
+  | "owner_contribution"
+  | "owner_withdrawal"
+  | "transfer";
+
+export interface BusinessCreate {
+  business_name: string;
+  owner_name: string;
+  contact: string;
+  business_type: string;
+  location: string;
+  registration_status?: "registered" | "unregistered";
+  registration_number?: string | null;
+  years_of_operation: number;
+  main_products_services?: string | null;
+}
+
+export interface Business extends BusinessCreate {
+  id: UUID;
+}
+
+export interface PartyOpeningBalance {
+  party_name: string;
+  amount: DecimalInput;
+}
+
+export interface OpeningPositionCreate {
+  entry_method: "start_fresh" | "historical" | "import";
+  as_of_date?: string | null;
+  cash?: DecimalInput | null;
+  bank_balance?: DecimalInput | null;
+  mobile_wallet_balance?: DecimalInput | null;
+  inventory?: DecimalInput | null;
+  accounts_receivable?: DecimalInput | null;
+  fixed_assets?: DecimalInput | null;
+  outstanding_loans?: DecimalInput | null;
+  accounts_payable?: DecimalInput | null;
+  owners_equity?: DecimalInput | null;
+  customer_receivables?: PartyOpeningBalance[];
+  supplier_payables?: PartyOpeningBalance[];
+}
+
+export interface OpeningPosition extends OpeningPositionCreate {
+  id: UUID;
+  business_id: UUID;
+}
+
+export interface TransactionCreate {
+  transaction_date: string;
+  transaction_type: TransactionType;
+  amount?: DecimalInput | null;
+  amount_paid?: DecimalInput | null;
+  payment_method?: PaymentMethod | null;
+  to_account?: PaymentMethod | null;
+  item_name?: string | null;
+  quantity?: DecimalInput | null;
+  party_name?: string | null;
+  description?: string | null;
+}
+
+export interface Transaction extends TransactionCreate {
+  id: number;
+  business_id: UUID;
+  amount: DecimalValue;
+  amount_paid: DecimalValue | null;
+  quantity: DecimalValue | null;
+  created_at: string | null;
+}
+
+export interface InventoryItemCreate {
+  item_name: string;
+  quantity: DecimalInput;
+  unit_cost: DecimalInput;
+}
+
+export interface InventoryItem {
+  item_name: string;
+  quantity: DecimalValue;
+  total_cost: DecimalValue;
+  average_unit_cost: DecimalValue;
+}
+
+export interface AccountBalances {
+  balances: Record<string, DecimalValue>;
+  equation_balanced: boolean;
+}
+
+export interface ImportPreview {
+  headers: string[];
+  suggested_mapping: Record<string, string>;
+  mapping: Record<string, string>;
+  row_count: number;
+  sample_rows: Array<Record<string, unknown>>;
+  valid_rows?: number;
+  errors?: Array<{ row: number; errors: string[] }>;
+  normalized_opening_position?: OpeningPositionCreate;
+}
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly detail: unknown,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "http://localhost:8000").replace(
+  /\/$/,
+  "",
+);
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (init.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  const response = await fetch(`${API_BASE_URL}${path}`, { ...init, headers });
+  const responseBody: unknown = await response.json().catch(() => null);
+
+  if (!response.ok) {
+    const detail =
+      responseBody && typeof responseBody === "object" && "detail" in responseBody
+        ? responseBody.detail
+        : responseBody;
+    const message = typeof detail === "string" ? detail : JSON.stringify(detail ?? response.statusText);
+    throw new ApiError(message, response.status, detail);
+  }
+
+  return responseBody as T;
+}
+
+function jsonBody(value: unknown): RequestInit {
+  return { method: "POST", body: JSON.stringify(value) };
+}
+
+function importForm(file: File, mapping?: Record<string, string>, dateFormat?: string): FormData {
+  const form = new FormData();
+  form.append("file", file);
+  if (mapping) form.append("column_mapping", JSON.stringify(mapping));
+  if (dateFormat) form.append("date_format", dateFormat);
+  return form;
+}
+
+export const api = {
+  createBusiness: (payload: BusinessCreate) =>
+    request<Business>("/business/", jsonBody(payload)),
+
+  getBusiness: (businessId: UUID) =>
+    request<Business>(`/business/${encodeURIComponent(businessId)}`),
+
+  createOpeningPosition: (businessId: UUID, payload: OpeningPositionCreate) =>
+    request<OpeningPosition>(
+      `/business/${encodeURIComponent(businessId)}/opening-position`,
+      jsonBody(payload),
+    ),
+
+  getOpeningPosition: (businessId: UUID) =>
+    request<OpeningPosition>(`/business/${encodeURIComponent(businessId)}/opening-position`),
+
+  createTransaction: (businessId: UUID, payload: TransactionCreate) =>
+    request<Transaction>(
+      `/business/${encodeURIComponent(businessId)}/transactions`,
+      jsonBody(payload),
+    ),
+
+  listTransactions: (businessId: UUID, options: { transaction_type?: TransactionType; skip?: number; limit?: number } = {}) => {
+    const query = new URLSearchParams();
+    if (options.transaction_type) query.set("transaction_type", options.transaction_type);
+    if (options.skip !== undefined) query.set("skip", String(options.skip));
+    if (options.limit !== undefined) query.set("limit", String(options.limit));
+    const suffix = query.size ? `?${query.toString()}` : "";
+    return request<Transaction[]>(`/business/${encodeURIComponent(businessId)}/transactions${suffix}`);
+  },
+
+  getBalances: (businessId: UUID) =>
+    request<AccountBalances>(`/business/${encodeURIComponent(businessId)}/balances`),
+
+  listInventoryItems: (businessId: UUID) =>
+    request<InventoryItem[]>(`/business/${encodeURIComponent(businessId)}/inventory-items`),
+
+  addOpeningStock: (businessId: UUID, payload: InventoryItemCreate) =>
+    request<InventoryItem>(
+      `/business/${encodeURIComponent(businessId)}/inventory-items`,
+      jsonBody(payload),
+    ),
+
+  previewOpeningPositionImport: (businessId: UUID, file: File, mapping?: Record<string, string>, dateFormat?: string) =>
+    request<ImportPreview>(
+      `/business/${encodeURIComponent(businessId)}/imports/opening-position/preview`,
+      { method: "POST", body: importForm(file, mapping, dateFormat) },
+    ),
+
+  confirmOpeningPositionImport: (businessId: UUID, file: File, mapping: Record<string, string>, dateFormat?: string) =>
+    request<{ imported: boolean; opening_position: OpeningPosition }>(
+      `/business/${encodeURIComponent(businessId)}/imports/opening-position/confirm`,
+      { method: "POST", body: importForm(file, mapping, dateFormat) },
+    ),
+
+  previewTransactionImport: (businessId: UUID, file: File, mapping?: Record<string, string>, dateFormat?: string) =>
+    request<ImportPreview>(
+      `/business/${encodeURIComponent(businessId)}/imports/transactions/preview`,
+      { method: "POST", body: importForm(file, mapping, dateFormat) },
+    ),
+
+  confirmTransactionImport: (businessId: UUID, file: File, mapping: Record<string, string>, dateFormat?: string) =>
+    request<{ imported: boolean; count: number }>(
+      `/business/${encodeURIComponent(businessId)}/imports/transactions/confirm`,
+      { method: "POST", body: importForm(file, mapping, dateFormat) },
+    ),
+};
