@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.api.business_routes import save_opening_position
 from app.database import get_db
+from app.dependencies import require_business_access, require_completed_setup
 from app.models.business import Business
 from app.models.transaction import Transaction
 from app.schemas.business import OpeningPositionCreate
@@ -73,7 +74,9 @@ async def preview_opening_position_import(
     column_mapping: str | None = Form(default=None),
     date_format: str = Form(default="%Y-%m-%d"),
     db: Session = Depends(get_db),
+    _business: Business = Depends(require_business_access),
 ):
+    
     if db.get(Business, business_id) is None:
         raise HTTPException(status_code=404, detail=f"Business {business_id} not found")
     headers, rows = await _read_upload(file)
@@ -95,6 +98,7 @@ async def confirm_opening_position_import(
     column_mapping: str = Form(...),
     date_format: str = Form(default="%Y-%m-%d"),
     db: Session = Depends(get_db),
+    _business: Business = Depends(require_business_access),
 ):
     headers, rows = await _read_upload(file)
     _, mapping = _resolve_mapping(
@@ -158,6 +162,7 @@ async def preview_transaction_import(
     column_mapping: str | None = Form(default=None),
     date_format: str = Form(default="%Y-%m-%d"),
     db: Session = Depends(get_db),
+    _business: Business = Depends(require_completed_setup),
 ):
     if db.get(Business, business_id) is None:
         raise HTTPException(status_code=404, detail=f"Business {business_id} not found")
@@ -190,6 +195,7 @@ async def confirm_transaction_import(
     column_mapping: str = Form(...),
     date_format: str = Form(default="%Y-%m-%d"),
     db: Session = Depends(get_db),
+    _business: Business = Depends(require_completed_setup),
 ):
     headers, rows = await _read_upload(file)
     _, mapping = _resolve_mapping(

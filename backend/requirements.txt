@@ -5,5 +5,7 @@
    pydantic
    pydantic-settings
    python-dotenv
+   email-validator
+   pwdlib[argon2]
    openpyxl
    python-multipart

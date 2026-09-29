@@ -25,3 +25,17 @@ class InventoryItemOut(BaseModel):
     quantity: Decimal
     total_cost: Decimal
     average_unit_cost: Decimal
+
+
+class InventoryReconciliationCreate(BaseModel):
+    item_name: str = Field(min_length=1, max_length=120)
+    actual_quantity: Decimal = Field(ge=0, max_digits=14, decimal_places=3)
+    reason: str = Field(min_length=1, max_length=500)
+
+    @field_validator("item_name", "reason")
+    @classmethod
+    def text_not_blank(cls, value: str) -> str:
+        cleaned = " ".join(value.split())
+        if not cleaned:
+            raise ValueError("value cannot be blank")
+        return cleaned

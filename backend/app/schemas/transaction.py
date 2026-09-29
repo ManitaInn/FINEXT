@@ -26,7 +26,7 @@ class TransactionCreate(BaseModel):
     to_account: Optional[PaymentMethod] = None  # transfers only
     # Only for inventory_purchase and inventory_sold
     item_name: Optional[str] = Field(default=None, max_length=120)
-    quantity: Optional[Decimal] = Field(default=None, gt=0, max_digits=14, decimal_places=3)
+    quantity: Optional[Decimal] = Field(default=None, max_digits=14, decimal_places=3)
     party_name: Optional[str] = Field(default=None, max_length=120)
     description: Optional[str] = Field(default=None, max_length=500)
 
@@ -52,10 +52,17 @@ class TransactionCreate(BaseModel):
                 raise ValueError("item_name is required for inventory purchases and inventory sold")
             if self.quantity is None:
                 raise ValueError("quantity is required for inventory purchases and inventory sold")
+            if self.quantity <= 0:
+                raise ValueError("quantity must be greater than zero")
+        elif t == TransactionType.INVENTORY_ADJUSTMENT:
+            if not (self.item_name or "").strip():
+                raise ValueError("item_name is required for inventory adjustments")
+            if self.quantity is None or self.quantity == 0:
+                raise ValueError("quantity must be nonzero for inventory adjustments")
         elif self.item_name is not None or self.quantity is not None:
             raise ValueError("item_name and quantity only apply to inventory_purchase and inventory_sold")
 
-        if t != TransactionType.INVENTORY_SOLD and self.payment_method is None:
+        if t not in (TransactionType.INVENTORY_SOLD, TransactionType.INVENTORY_ADJUSTMENT) and self.payment_method is None:
             raise ValueError("payment_method is required for this transaction type")
 
         if t == TransactionType.TRANSFER:

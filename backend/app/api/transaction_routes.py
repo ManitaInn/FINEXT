@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.dependencies import require_completed_setup
 from app.models.business import Business
 from app.models.transaction import Transaction, TransactionType
 from app.schemas.transaction import TransactionCreate, TransactionOut
@@ -14,6 +15,7 @@ from app.services.accounting import (
     apply_transaction,
     check_equation,
     ensure_balances,
+    rebuild_derived_state,
     resolve_paid,
 )
 from app.services.validation import (
@@ -26,7 +28,12 @@ router = APIRouter(prefix="/business", tags=["transactions"])
 
 
 @router.post("/{business_id}/transactions", response_model=TransactionOut, status_code=201)
-def create_transaction(business_id: UUID, payload: TransactionCreate, db: Session = Depends(get_db)):
+def create_transaction(
+    business_id: UUID,
+    payload: TransactionCreate,
+    db: Session = Depends(get_db),
+    _business: Business = Depends(require_completed_setup),
+):
     try:
         validate_transaction(db, business_id, payload)
     except BusinessNotFoundError as exc:
@@ -68,10 +75,8 @@ def list_transactions(
     skip: int = 0,
     limit: int = Query(50, le=200),
     db: Session = Depends(get_db),
+    _business: Business = Depends(require_completed_setup),
 ):
-    if db.get(Business, business_id) is None:
-        raise HTTPException(status_code=404, detail=f"Business {business_id} not found")
-
     query = db.query(Transaction).filter(Transaction.business_id == business_id)
     if transaction_type is not None:
         query = query.filter(Transaction.transaction_type == transaction_type.value)
@@ -83,12 +88,45 @@ def list_transactions(
     )
 
 
-@router.get("/{business_id}/balances")
-def get_account_balances(business_id: UUID, db: Session = Depends(get_db)):
-    if db.get(Business, business_id) is None:
-        raise HTTPException(status_code=404, detail=f"Business {business_id} not found")
+@router.delete("/{business_id}/transactions/{transaction_id}", status_code=204)
+def delete_transaction(
+    business_id: UUID,
+    transaction_id: int,
+    db: Session = Depends(get_db),
+    _business: Business = Depends(require_completed_setup),
+):
+    transaction = (
+        db.query(Transaction)
+        .filter(Transaction.business_id == business_id, Transaction.id == transaction_id)
+        .first()
+    )
+    if transaction is None:
+        raise HTTPException(status_code=404, detail="Transaction not found")
 
+    try:
+        all_transactions = (
+            db.query(Transaction)
+            .filter(Transaction.business_id == business_id)
+            .order_by(Transaction.id.asc())
+            .all()
+        )
+        remaining_transactions = [item for item in all_transactions if item.id != transaction.id]
+        rebuild_derived_state(db, business_id, all_transactions, remaining_transactions)
+        db.delete(transaction)
+        db.commit()
+    except (AccountingEquationError, ValueError) as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.get("/{business_id}/balances")
+def get_account_balances(
+    business_id: UUID,
+    db: Session = Depends(get_db),
+    _business: Business = Depends(require_completed_setup),
+):
     rows = ensure_balances(db, business_id)
-    db.commit()
+    if db.new:
+        db.commit()
     balances = {name: row.balance for name, row in rows.items()}
     return {"balances": balances, "equation_balanced": check_equation(balances)}

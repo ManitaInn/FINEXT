@@ -4,9 +4,12 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.dependencies import get_current_user, require_business_access
+from app.models.auth import BusinessMembership, User
 from app.models.business import Business
 from app.models.opening_position import OpeningPosition
 from app.models.party_balance import PartyBalance
+from app.services import inventory
 from app.schemas.business import (
     BusinessCreate,
     BusinessOut,
@@ -42,19 +45,22 @@ def _opening_position_output(db: Session, position: OpeningPosition) -> OpeningP
 
 
 @router.post("/", response_model=BusinessOut)
-def create_business(payload: BusinessCreate, db: Session = Depends(get_db)):
+def create_business(
+    payload: BusinessCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     business = Business(**payload.model_dump())
     db.add(business)
+    db.flush()
+    db.add(BusinessMembership(user_id=current_user.id, business_id=business.id))
     db.commit()
     db.refresh(business)
     return business
 
 
 @router.get("/{business_id}", response_model=BusinessOut)
-def get_business(business_id: uuid.UUID, db: Session = Depends(get_db)):
-    business = db.query(Business).filter(Business.id == business_id).first()
-    if not business:
-        raise HTTPException(status_code=404, detail="Business not found")
+def get_business(business: Business = Depends(require_business_access)):
     return business
 
 
@@ -63,6 +69,7 @@ def create_opening_position(
     business_id: uuid.UUID,
     payload: OpeningPositionCreate,
     db: Session = Depends(get_db),
+    _business: Business = Depends(require_business_access),
 ):
     return save_opening_position(db, business_id, payload)
 
@@ -85,7 +92,9 @@ def save_opening_position(
         )
 
     allocations = payload.model_dump(include={"customer_receivables", "supplier_payables"})
-    position_values = payload.model_dump(exclude=set(allocations))
+    position_values = payload.model_dump(
+        exclude=set(allocations) | {"opening_inventory_items"}
+    )
     if position_values["owners_equity"] is None:
         assets = sum(
             (
@@ -125,13 +134,25 @@ def save_opening_position(
                     balance=allocation["amount"],
                 )
             )
+    for item in payload.opening_inventory_items:
+        inventory.receive_stock(
+            db,
+            business_id,
+            item.item_name,
+            item.quantity,
+            (item.quantity * item.unit_cost).quantize(Decimal("0.01")),
+        )
     db.commit()
     db.refresh(position)
     return _opening_position_output(db, position)
 
 
 @router.get("/{business_id}/opening-position", response_model=OpeningPositionOut)
-def get_opening_position(business_id: uuid.UUID, db: Session = Depends(get_db)):
+def get_opening_position(
+    business_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    _business: Business = Depends(require_business_access),
+):
     position = (
         db.query(OpeningPosition)
         .filter(OpeningPosition.business_id == business_id)

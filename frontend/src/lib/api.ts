@@ -34,9 +34,39 @@ export interface Business extends BusinessCreate {
   id: UUID;
 }
 
+export interface AuthUser {
+  id: UUID;
+  email: string;
+}
+
+export interface AuthContext {
+  user: AuthUser;
+  business: Business;
+  has_opening_position: boolean;
+}
+
+export interface SignupPayload {
+  email: string;
+  password: string;
+  business: BusinessCreate;
+}
+
+export interface AuthResponse extends AuthContext {
+  access_token: string;
+  token_type: "bearer";
+}
+
+export const SESSION_TOKEN_KEY = "finext.sessionToken";
+
 export interface PartyOpeningBalance {
   party_name: string;
   amount: DecimalInput;
+}
+
+export interface OpeningInventoryItem {
+  item_name: string;
+  quantity: DecimalInput;
+  unit_cost: DecimalInput;
 }
 
 export interface OpeningPositionCreate {
@@ -53,6 +83,7 @@ export interface OpeningPositionCreate {
   owners_equity?: DecimalInput | null;
   customer_receivables?: PartyOpeningBalance[];
   supplier_payables?: PartyOpeningBalance[];
+  opening_inventory_items?: OpeningInventoryItem[];
 }
 
 export interface OpeningPosition extends OpeningPositionCreate {
@@ -95,6 +126,12 @@ export interface InventoryItem {
   average_unit_cost: DecimalValue;
 }
 
+export interface InventoryReconciliationCreate {
+  item_name: string;
+  actual_quantity: DecimalInput;
+  reason: string;
+}
+
 export interface AccountBalances {
   balances: Record<string, DecimalValue>;
   equation_balanced: boolean;
@@ -129,6 +166,8 @@ const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "http://localhost:800
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
+  const token = sessionStorage.getItem(SESSION_TOKEN_KEY);
+  if (token) headers.set("Authorization", `Bearer ${token}`);
   if (init.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
@@ -161,6 +200,17 @@ function importForm(file: File, mapping?: Record<string, string>, dateFormat?: s
 }
 
 export const api = {
+  health: () => request<{ status: string }>("/health"),
+
+  signup: (payload: SignupPayload) => request<AuthResponse>("/auth/signup", jsonBody(payload)),
+
+  login: (payload: { email: string; password: string }) =>
+    request<AuthResponse>("/auth/login", jsonBody(payload)),
+
+  me: () => request<AuthContext>("/auth/me"),
+
+  logout: () => request<null>("/auth/logout", { method: "POST" }),
+
   createBusiness: (payload: BusinessCreate) =>
     request<Business>("/business/", jsonBody(payload)),
 
@@ -191,6 +241,12 @@ export const api = {
     return request<Transaction[]>(`/business/${encodeURIComponent(businessId)}/transactions${suffix}`);
   },
 
+  deleteTransaction: (businessId: UUID, transactionId: number) =>
+    request<void>(
+      `/business/${encodeURIComponent(businessId)}/transactions/${transactionId}`,
+      { method: "DELETE" },
+    ),
+
   getBalances: (businessId: UUID) =>
     request<AccountBalances>(`/business/${encodeURIComponent(businessId)}/balances`),
 
@@ -200,6 +256,12 @@ export const api = {
   addOpeningStock: (businessId: UUID, payload: InventoryItemCreate) =>
     request<InventoryItem>(
       `/business/${encodeURIComponent(businessId)}/inventory-items`,
+      jsonBody(payload),
+    ),
+
+  reconcileInventory: (businessId: UUID, payload: InventoryReconciliationCreate) =>
+    request<InventoryItem>(
+      `/business/${encodeURIComponent(businessId)}/inventory-reconciliation`,
       jsonBody(payload),
     ),
 
