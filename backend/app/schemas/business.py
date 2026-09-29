@@ -18,6 +18,20 @@ class PartyOpeningBalance(BaseModel):
             raise ValueError("party_name cannot be blank")
         return cleaned
 
+
+class OpeningInventoryItem(BaseModel):
+    item_name: str = Field(min_length=1, max_length=120)
+    quantity: Decimal = Field(gt=0, max_digits=14, decimal_places=3)
+    unit_cost: Decimal = Field(gt=0, max_digits=14, decimal_places=4)
+
+    @field_validator("item_name")
+    @classmethod
+    def normalize_item_name(cls, value: str) -> str:
+        cleaned = " ".join(value.split())
+        if not cleaned:
+            raise ValueError("item_name cannot be blank")
+        return cleaned
+
 class BusinessCreate(BaseModel):
     business_name: str
     owner_name: str
@@ -50,6 +64,7 @@ class OpeningPositionCreate(BaseModel):
     owners_equity: Optional[Decimal] = None
     customer_receivables: list[PartyOpeningBalance] = Field(default_factory=list)
     supplier_payables: list[PartyOpeningBalance] = Field(default_factory=list)
+    opening_inventory_items: list[OpeningInventoryItem] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_opening_equation_and_parties(self):
@@ -71,6 +86,16 @@ class OpeningPositionCreate(BaseModel):
         self._validate_party_allocations(
             self.supplier_payables, self.accounts_payable, "supplier_payables"
         )
+        item_keys = [item.item_name.casefold() for item in self.opening_inventory_items]
+        if len(item_keys) != len(set(item_keys)):
+            raise ValueError("opening_inventory_items cannot contain duplicate item names")
+        if self.opening_inventory_items:
+            item_total = sum(
+                (item.quantity * item.unit_cost for item in self.opening_inventory_items),
+                Decimal("0"),
+            ).quantize(Decimal("0.01"))
+            if item_total != (self.inventory or Decimal("0")):
+                raise ValueError("opening inventory items must add up to the inventory value")
         return self
 
     @staticmethod

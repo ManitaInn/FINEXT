@@ -2,15 +2,14 @@ import { useEffect, useState } from "react";
 import {
   Boxes,
   Building2,
-  ChevronDown,
   LayoutDashboard,
-  LoaderCircle,
   Menu,
   ReceiptText,
   Wallet,
 } from "lucide-react";
 
 import WelcomePage from "./pages/WelcomePage";
+import LoadingState from "./components/LoadingState";
 
 import { api, SESSION_TOKEN_KEY, type AuthContext, type AuthResponse } from "./lib/api";
 import {
@@ -28,7 +27,7 @@ type PageKey = "balances" | "bookkeeping" | "inventory" | "profile" | "opening";
 const NAV_ITEMS: { key: PageKey; label: string; icon: typeof LayoutDashboard; group: "workspace" | "setup" }[] = [
   { key: "balances", label: "Overview", icon: LayoutDashboard, group: "workspace" },
   { key: "bookkeeping", label: "Bookkeeping", icon: ReceiptText, group: "workspace" },
-  { key: "inventory", label: "Inventory", icon: Boxes, group: "workspace" },
+  { key: "inventory", label: "Inventory overview", icon: Boxes, group: "workspace" },
   { key: "opening", label: "Starting balances", icon: Wallet, group: "setup" },
   { key: "profile", label: "Business profile", icon: Building2, group: "setup" },
 ];
@@ -101,7 +100,7 @@ export default function App() {
     return <BalancesPage businessId={authContext.business.id} />;
   }
 
-  if (!sessionChecked) return <div className="loading-state"><LoaderCircle className="spin" /> Checking your account…</div>;
+  if (!sessionChecked) return <LoadingState label="Checking your account" variant="page" />;
   if (!authContext) {
     return entryView === "welcome" ? (
       <WelcomePage
@@ -127,17 +126,13 @@ export default function App() {
               <strong>{business?.business_name}</strong>
               <span>{business?.business_type}</span>
             </div>
-            <ChevronDown size={15} />
           </div>
         </div>
         <nav className="primary-nav" aria-label="Main navigation">
           {authContext.has_opening_position ? (
             <>
               <span className="nav-label">WORKSPACE</span>
-              {NAV_ITEMS.filter((item) =>
-                item.group === "setup" &&
-                (item.key !== "opening" || !authContext.has_opening_position)
-              ).map(({ key, label, icon: Icon }) => (
+              {NAV_ITEMS.filter((item) => item.group === "workspace").map(({ key, label, icon: Icon }) => (
                 <button className={`nav-link ${activePage === key ? "nav-link-active" : ""}`} key={key} type="button" onClick={() => { setActivePage(key); setMobileNavOpen(false); }}>
                   <Icon size={18} strokeWidth={1.8} /><span>{label}</span>
                 </button>

@@ -63,6 +63,12 @@ export interface PartyOpeningBalance {
   amount: DecimalInput;
 }
 
+export interface OpeningInventoryItem {
+  item_name: string;
+  quantity: DecimalInput;
+  unit_cost: DecimalInput;
+}
+
 export interface OpeningPositionCreate {
   entry_method: "start_fresh" | "historical" | "import";
   as_of_date?: string | null;
@@ -77,6 +83,7 @@ export interface OpeningPositionCreate {
   owners_equity?: DecimalInput | null;
   customer_receivables?: PartyOpeningBalance[];
   supplier_payables?: PartyOpeningBalance[];
+  opening_inventory_items?: OpeningInventoryItem[];
 }
 
 export interface OpeningPosition extends OpeningPositionCreate {
@@ -117,6 +124,12 @@ export interface InventoryItem {
   quantity: DecimalValue;
   total_cost: DecimalValue;
   average_unit_cost: DecimalValue;
+}
+
+export interface InventoryReconciliationCreate {
+  item_name: string;
+  actual_quantity: DecimalInput;
+  reason: string;
 }
 
 export interface AccountBalances {
@@ -228,6 +241,12 @@ export const api = {
     return request<Transaction[]>(`/business/${encodeURIComponent(businessId)}/transactions${suffix}`);
   },
 
+  deleteTransaction: (businessId: UUID, transactionId: number) =>
+    request<void>(
+      `/business/${encodeURIComponent(businessId)}/transactions/${transactionId}`,
+      { method: "DELETE" },
+    ),
+
   getBalances: (businessId: UUID) =>
     request<AccountBalances>(`/business/${encodeURIComponent(businessId)}/balances`),
 
@@ -237,6 +256,12 @@ export const api = {
   addOpeningStock: (businessId: UUID, payload: InventoryItemCreate) =>
     request<InventoryItem>(
       `/business/${encodeURIComponent(businessId)}/inventory-items`,
+      jsonBody(payload),
+    ),
+
+  reconcileInventory: (businessId: UUID, payload: InventoryReconciliationCreate) =>
+    request<InventoryItem>(
+      `/business/${encodeURIComponent(businessId)}/inventory-reconciliation`,
       jsonBody(payload),
     ),
 

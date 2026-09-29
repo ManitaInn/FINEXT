@@ -4,6 +4,7 @@ Each transaction is turned into a list of (account, delta) effects, where a posi
 delta means the account balance goes up and a negative delta means it goes down.
 """
 from decimal import Decimal
+from types import SimpleNamespace
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -15,8 +16,10 @@ from app.models.account_balance import (
     AccountBalance,
     AccountName as A,
 )
+from app.models.inventory_item import InventoryItem
 from app.models.opening_position import OpeningPosition
-from app.models.transaction import PARTIAL_PAYMENT_TYPES, PaymentMethod, TransactionType as T
+from app.models.party_balance import PartyBalance
+from app.models.transaction import PARTIAL_PAYMENT_TYPES, PaymentMethod, Transaction, TransactionType as T
 from app.services import inventory
 from app.services import party_ledger
 
@@ -90,6 +93,11 @@ def build_effects(data, cogs: Decimal | None = None) -> list[tuple[A, Decimal]]:
         fx = [(pay, -amt), (A.OWNER_WITHDRAWAL, amt)]
     elif t == T.TRANSFER:  # R11
         fx = [(pay, -amt), (ACCOUNT_FOR_METHOD[data.to_account], amt)]
+    elif t == T.INVENTORY_ADJUSTMENT:
+        if data.quantity > 0:
+            fx = [(A.INVENTORY, amt), (A.REVENUE, amt)]
+        else:
+            fx = [(A.INVENTORY, -amt), (A.OPERATING_EXPENSE, amt)]
     else:
         raise ValueError(f"Unsupported transaction type: {t}")
 
@@ -103,6 +111,20 @@ def ensure_balances(db: Session, business_id: UUID) -> dict[str, AccountBalance]
         for r in db.query(AccountBalance).filter(AccountBalance.business_id == business_id).all()
     }
     if rows:
+        position = (
+            db.query(OpeningPosition).filter(OpeningPosition.business_id == business_id).first()
+        )
+        has_transactions = (
+            db.query(Transaction.id).filter(Transaction.business_id == business_id).first()
+        )
+        if position is not None and has_transactions is None and all(
+            (row.balance or ZERO) == ZERO for row in rows.values()
+        ):
+            opening_values = _opening_account_values(position)
+            for account in A:
+                if account.value in rows:
+                    rows[account.value].balance = opening_values[account.value]
+            db.flush()
         return rows
 
     values = {a.value: ZERO for a in A}
@@ -179,6 +201,12 @@ def apply_transaction(db: Session, business_id, data) -> Decimal | None:
         inventory.issue_stock(item, data.quantity, cogs)
     elif data.transaction_type == T.INVENTORY_PURCHASE:
         inventory.receive_stock(db, business_id, data.item_name, data.quantity, data.amount)
+    elif data.transaction_type == T.INVENTORY_ADJUSTMENT:
+        item = inventory.get_item(db, business_id, data.item_name)
+        if item is None or item.quantity + data.quantity < 0:
+            raise ValueError("Inventory adjustment exceeds the available quantity")
+        item.quantity += data.quantity
+        item.total_cost += data.amount if data.quantity > 0 else -data.amount
 
     rows = ensure_balances(db, business_id)
     for account, delta in build_effects(data, cogs):
@@ -191,3 +219,87 @@ def apply_transaction(db: Session, business_id, data) -> Decimal | None:
     if not check_equation({name: row.balance for name, row in rows.items()}):
         raise AccountingEquationError("Assets != Liabilities + Equity after processing")
     return cogs
+
+
+def _transaction_data(transaction):
+    transaction_type = T(transaction.transaction_type)
+    return SimpleNamespace(
+        transaction_type=transaction_type,
+        amount=None if transaction_type == T.INVENTORY_SOLD else transaction.amount,
+        amount_paid=transaction.amount_paid,
+        payment_method=(
+            PaymentMethod(transaction.payment_method)
+            if transaction.payment_method
+            else None
+        ),
+        to_account=(
+            PaymentMethod(transaction.to_account) if transaction.to_account else None
+        ),
+        item_name=transaction.item_name,
+        quantity=transaction.quantity,
+        party_name=transaction.party_name,
+    )
+
+
+def _opening_account_values(position) -> dict[str, Decimal]:
+    values = {account.value: ZERO for account in A}
+    if position is not None:
+        for account, field in OPENING_FIELD_MAP.items():
+            values[account.value] = Decimal(str(getattr(position, field, 0) or 0))
+        values[A.OWNER_CAPITAL.value] = (
+            Decimal(str(position.owners_equity))
+            if position.owners_equity is not None
+            else sum(values[account.value] for account in ASSET_ACCOUNTS)
+            - sum(values[account.value] for account in LIABILITY_ACCOUNTS)
+        )
+    return values
+
+
+def rebuild_derived_state(db: Session, business_id: UUID, all_transactions, remaining_transactions) -> None:
+    """Rebuild balances, parties, and weighted-average stock after a deletion."""
+    items = db.query(InventoryItem).filter(InventoryItem.business_id == business_id).all()
+    inventory_state = {
+        item.item_key: [Decimal(str(item.quantity)), Decimal(str(item.total_cost)), item.item_name]
+        for item in items
+    }
+
+    for transaction in reversed(all_transactions):
+        data = _transaction_data(transaction)
+        if data.transaction_type == T.INVENTORY_PURCHASE:
+            state = inventory_state.get(inventory.item_key(data.item_name))
+            if state is None:
+                raise ValueError("The inventory item for a transaction no longer exists")
+            state[0] -= data.quantity
+            state[1] -= data.amount
+        elif data.transaction_type == T.INVENTORY_SOLD:
+            state = inventory_state.get(inventory.item_key(data.item_name))
+            if state is None:
+                raise ValueError("The inventory item for a transaction no longer exists")
+            state[0] += data.quantity
+            state[1] += transaction.amount
+        elif data.transaction_type == T.INVENTORY_ADJUSTMENT:
+            state = inventory_state.get(inventory.item_key(data.item_name))
+            if state is None:
+                raise ValueError("The inventory item for a transaction no longer exists")
+            state[0] -= data.quantity
+            state[1] -= transaction.amount if data.quantity > 0 else -transaction.amount
+
+    if any(quantity < 0 or cost < 0 for quantity, cost, _ in inventory_state.values()):
+        raise ValueError("Inventory history cannot be rebuilt safely")
+
+    for item in items:
+        quantity, cost, _ = inventory_state[item.item_key]
+        item.quantity = quantity
+        item.total_cost = cost
+
+    rows = ensure_balances(db, business_id)
+    position = db.query(OpeningPosition).filter(OpeningPosition.business_id == business_id).first()
+    opening_values = _opening_account_values(position)
+    for account in A:
+        rows[account.value].balance = opening_values[account.value]
+
+    for party in db.query(PartyBalance).filter(PartyBalance.business_id == business_id).all():
+        party.balance = party.opening_balance
+
+    for transaction in remaining_transactions:
+        apply_transaction(db, business_id, _transaction_data(transaction))

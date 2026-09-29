@@ -9,6 +9,7 @@ from app.models.auth import BusinessMembership, User
 from app.models.business import Business
 from app.models.opening_position import OpeningPosition
 from app.models.party_balance import PartyBalance
+from app.services import inventory
 from app.schemas.business import (
     BusinessCreate,
     BusinessOut,
@@ -91,7 +92,9 @@ def save_opening_position(
         )
 
     allocations = payload.model_dump(include={"customer_receivables", "supplier_payables"})
-    position_values = payload.model_dump(exclude=set(allocations))
+    position_values = payload.model_dump(
+        exclude=set(allocations) | {"opening_inventory_items"}
+    )
     if position_values["owners_equity"] is None:
         assets = sum(
             (
@@ -131,6 +134,14 @@ def save_opening_position(
                     balance=allocation["amount"],
                 )
             )
+    for item in payload.opening_inventory_items:
+        inventory.receive_stock(
+            db,
+            business_id,
+            item.item_name,
+            item.quantity,
+            (item.quantity * item.unit_cost).quantize(Decimal("0.01")),
+        )
     db.commit()
     db.refresh(position)
     return _opening_position_output(db, position)

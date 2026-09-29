@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, ChevronDown, FileSpreadsheet, LoaderCircle, Upload } from "lucide-react";
+import { Check, FileSpreadsheet, LoaderCircle, Upload } from "lucide-react";
 
 import { api, type ImportPreview, type OpeningPosition, type UUID } from "../lib/api";
 import { describeError } from "../lib/errors";
@@ -135,7 +135,6 @@ if (imported) return <ImportSuccess position={imported} onContinue={onComplete} 
           <span>CSV date format</span>
           <span className="input-with-icon">
             <input value={dateFormat} onChange={(event) => setDateFormat(event.target.value)} />
-            <ChevronDown size={15} aria-hidden="true" />
           </span>
         </label>
         <button className="button button-secondary" type="button" disabled={!file || busy} onClick={() => previewFile(false)}>

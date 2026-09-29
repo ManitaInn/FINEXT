@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { CircleCheck, CircleX, LoaderCircle, RefreshCw, Scale } from "lucide-react";
+import { CircleCheck, CircleX, RefreshCw, Scale } from "lucide-react";
 
 import { api, type AccountBalances, type UUID } from "../lib/api";
 import { describeError } from "../lib/errors";
 import Notice from "../components/Notice";
 import PageHeading from "../components/PageHeading";
+import LoadingState from "../components/LoadingState";
 
 interface BalancesPageProps {
   businessId: UUID;
@@ -45,7 +46,7 @@ export default function BalancesPage({ businessId }: BalancesPageProps) {
     <div className="page-stack">
       <PageHeading eyebrow="WORKSPACE / FINANCIAL POSITION" title="Overview" description="Current account balances from processed transactions and the opening position." action={<button className="button button-secondary" type="button" onClick={() => setRefreshKey((key) => key + 1)}><RefreshCw size={16} /> Refresh balances</button>} />
       {error ? <Notice kind="error">{error}</Notice> : null}
-      {loading ? <div className="loading-state"><LoaderCircle className="spin" /> Loading balances…</div> : data ? (
+      {loading ? <LoadingState label="Loading balances" /> : data ? (
         <>
           <section className={`equation-banner ${data.equation_balanced ? "equation-balanced" : "equation-warning"}`}>
             <div className="equation-symbol"><Scale size={21} /></div>

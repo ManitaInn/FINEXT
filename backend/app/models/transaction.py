@@ -20,6 +20,7 @@ class TransactionType(str, enum.Enum):
     OWNER_CONTRIBUTION = "owner_contribution"        # R11
     OWNER_WITHDRAWAL = "owner_withdrawal"            # R11
     TRANSFER = "transfer"                            # R11
+    INVENTORY_ADJUSTMENT = "inventory_adjustment"    # Stock reconciliation
 
 
 class PaymentMethod(str, enum.Enum):
