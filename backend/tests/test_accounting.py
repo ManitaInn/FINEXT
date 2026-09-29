@@ -116,6 +116,8 @@ CASES = [
     ("R11 owner contribution", dict(transaction_type="owner_contribution"), {A.CASH: 100, A.OWNER_CAPITAL: 100}),
     ("R11 owner withdrawal", dict(transaction_type="owner_withdrawal"), {A.CASH: -100, A.OWNER_WITHDRAWAL: 100}),
     ("R11 transfer cash to bank", dict(transaction_type="transfer", to_account="bank"), {A.CASH: -100, A.BANK: 100}),
+    ("Inventory adjustment decrease", dict(transaction_type="inventory_adjustment", item_name="Rice", quantity="-5"),
+     {A.INVENTORY: -100, A.OPERATING_EXPENSE: 100}),
 ]
 
 
@@ -415,13 +417,14 @@ SCENARIO = [
     ("move 200 cash to bank", dict(transaction_type="transfer", amount="200", to_account="bank")),
     ("owner withdraws 100", dict(transaction_type="owner_withdrawal", amount="100")),
     ("buy 300 equipment", dict(transaction_type="fixed_asset_purchase", amount="300", payment_method="bank")),
+    ("adjust 5 damaged rice units", dict(transaction_type="inventory_adjustment", amount="50", item_name="Rice", quantity="-5")),
 ]
 
 EXPECTED_AFTER_SCENARIO = {
     A.CASH: 550, A.BANK: 280, A.MOBILE_WALLET: 0, A.ACCOUNTS_RECEIVABLE: 0,
-    A.INVENTORY: 250, A.FIXED_ASSETS: 300, A.ACCOUNTS_PAYABLE: 0, A.LOANS: 400,
+    A.INVENTORY: 200, A.FIXED_ASSETS: 300, A.ACCOUNTS_PAYABLE: 0, A.LOANS: 400,
     A.OWNER_CAPITAL: 1000, A.OWNER_WITHDRAWAL: 100, A.REVENUE: 300,
-    A.COGS: 150, A.OPERATING_EXPENSE: 50, A.INTEREST_EXPENSE: 20,
+    A.COGS: 150, A.OPERATING_EXPENSE: 100, A.INTEREST_EXPENSE: 20,
 }
 
 
@@ -459,9 +462,9 @@ def test_full_scenario_through_every_transaction_type(monkeypatch):
         assert rows[account.value].balance == D(value), account.value
     assert {T(kw["transaction_type"]) for _, kw in SCENARIO} == set(T)
 
-    # stock left (40 bought - 15 sold) is worth exactly the inventory account
+    # stock left after purchase, sale, and the 5-unit adjustment matches the inventory account
     rice = db.items["rice"]
-    assert (rice.quantity, rice.total_cost) == (D(25), D(250))
+    assert (rice.quantity, rice.total_cost) == (D(20), D(200))
     assert rice.total_cost == rows[A.INVENTORY.value].balance
     assert party_rows[("customer", "sok")] == 0
     assert party_rows[("supplier", "landlord")] == 0

@@ -8,7 +8,7 @@ from decimal import Decimal, InvalidOperation
 from openpyxl import load_workbook
 from pydantic import ValidationError
 
-from app.schemas.business import OpeningPositionCreate
+from app.schemas.business import OpeningInventoryItem, OpeningPositionCreate
 from app.schemas.transaction import TransactionCreate
 
 MAX_FILE_BYTES = 10 * 1024 * 1024
@@ -29,6 +29,9 @@ OPENING_ALIASES = {
     "receivable_amount": ("receivable amount", "amount due from customer", "customer amount"),
     "supplier_name": ("supplier", "supplier name", "creditor", "vendor"),
     "payable_amount": ("payable amount", "amount due to supplier", "supplier amount"),
+    "item_name": ("item", "item name", "product", "product name"),
+    "item_quantity": ("item quantity", "stock quantity", "quantity", "qty", "units"),
+    "item_unit_cost": ("unit cost", "average cost", "cost per unit", "unit price"),
 }
 
 TRANSACTION_ALIASES = {
@@ -221,6 +224,7 @@ def opening_payload(
 
     customers = _party_allocations(rows, mapping, "customer_name", "receivable_amount")
     suppliers = _party_allocations(rows, mapping, "supplier_name", "payable_amount")
+    inventory_items = _opening_inventory_items(rows, mapping)
     if "accounts_receivable" not in summary_values and customers:
         summary_values["accounts_receivable"] = sum(
             (item["amount"] for item in customers), Decimal("0")
@@ -229,8 +233,12 @@ def opening_payload(
         summary_values["accounts_payable"] = sum(
             (item["amount"] for item in suppliers), Decimal("0")
         )
-    if not OPENING_NUMERIC_FIELDS.intersection(summary_values) and not customers and not suppliers:
+    if not OPENING_NUMERIC_FIELDS.intersection(summary_values) and not customers and not suppliers and not inventory_items:
         raise SpreadsheetImportError("Map at least one opening balance column before importing")
+    if "inventory" not in summary_values and inventory_items:
+        summary_values["inventory"] = sum(
+            (item.quantity * item.unit_cost for item in inventory_items), Decimal("0")
+        ).quantize(Decimal("0.01"))
 
     try:
         return OpeningPositionCreate(
@@ -238,9 +246,42 @@ def opening_payload(
             **summary_values,
             customer_receivables=customers,
             supplier_payables=suppliers,
+            opening_inventory_items=inventory_items,
         )
     except ValidationError as exc:
-        raise SpreadsheetImportError(str(exc)) from exc
+        messages = "; ".join(error.get("msg", "Invalid opening position") for error in exc.errors())
+        raise SpreadsheetImportError(messages) from exc
+
+
+def _opening_inventory_items(rows: list[dict], mapping: dict[str, str]) -> list[OpeningInventoryItem]:
+    fields = ("item_name", "item_quantity", "item_unit_cost")
+    mapped = [field in mapping for field in fields]
+    if not any(mapped):
+        return []
+    if not all(mapped):
+        raise SpreadsheetImportError(
+            "Map 'item_name', 'item_quantity', and 'item_unit_cost' together to import named inventory"
+        )
+
+    result = []
+    for row_number, row in enumerate(rows, start=2):
+        name = _cell_text(row.get(mapping["item_name"]))
+        raw_quantity = _cell_text(row.get(mapping["item_quantity"]))
+        raw_unit_cost = _cell_text(row.get(mapping["item_unit_cost"]))
+        if not name and not raw_quantity and not raw_unit_cost:
+            continue
+        if not name or not raw_quantity or not raw_unit_cost:
+            raise SpreadsheetImportError(
+                f"Row {row_number}: item name, quantity, and unit cost are required together"
+            )
+        result.append(
+            OpeningInventoryItem(
+                item_name=name,
+                quantity=_decimal(row[mapping["item_quantity"]], "item_quantity", row_number),
+                unit_cost=_decimal(row[mapping["item_unit_cost"]], "item_unit_cost", row_number),
+            )
+        )
+    return result
 
 
 def _party_allocations(
