@@ -37,7 +37,7 @@ All opening balances must be non-negative and satisfy Assets = Liabilities + own
 }
 ```
 
-Customer allocations must sum to accounts_receivable; supplier allocations must sum to accounts_payable. These named balances are used to validate later customer and supplier payments.
+When provided, customer allocations must sum to accounts_receivable and supplier allocations must sum to accounts_payable. These named balances are used to validate later customer and supplier payments; aggregate balances may be entered without named parties.
 
 When tracking named opening inventory, provide `opening_inventory_items` with `item_name`, `quantity`, and `unit_cost`. Their total must equal `inventory`; the items are saved with the opening position and are not entered again later.
 
@@ -74,7 +74,7 @@ Preview does not save data. The user confirms the mapping and re-uploads the sam
 - `POST /business/{business_id}/imports/opening-position/preview` — multipart fields: `file`, optional `column_mapping`, optional `date_format`. Returns headers, suggested mapping, sample rows, and (when a mapping was supplied) the normalized opening position or validation errors.
 - `POST /business/{business_id}/imports/opening-position/confirm` — multipart fields: `file`, required `column_mapping`, optional `date_format`. Creates the opening position once, after validating the accounting equation and customer/supplier balance allocations.
 
-Opening sheets may repeat summary balance columns on each row while listing one customer or supplier allocation per row. Map `customer_name` with `receivable_amount`, and/or `supplier_name` with `payable_amount`. If a control balance is omitted, it is calculated from its named allocations.
+Opening sheets may repeat summary balance columns on each row while listing one customer, supplier, or inventory item per row. Map `customer_name` with `receivable_amount`, `supplier_name` with `payable_amount`, and/or `item_name` with `item_quantity` and `item_unit_cost`. If `inventory` is omitted, it is calculated from the named inventory items.
 
 ### Historical transactions
 

@@ -100,12 +100,19 @@ class OpeningPositionCreate(BaseModel):
 
     @staticmethod
     def _validate_party_allocations(allocations, total, field_name: str) -> None:
+        if not allocations:
+            return
         keys = [" ".join(item.party_name.split()).casefold() for item in allocations]
         if len(keys) != len(set(keys)):
             raise ValueError(f"{field_name} cannot contain duplicate party names")
         allocated = sum((item.amount for item in allocations), Decimal("0"))
         if allocated != (total or Decimal("0")):
-            raise ValueError(f"{field_name} must add up to the opening account balance")
+            account_name = field_name.removesuffix("_receivables").removesuffix("_payables")
+            raise ValueError(
+                f"{field_name} must add up to the opening account balance: "
+                f"total ({allocated}) does not match the opening {account_name} "
+                f"balance ({total or Decimal('0')})"
+            )
 
 class OpeningPositionOut(OpeningPositionCreate):
     id: uuid.UUID

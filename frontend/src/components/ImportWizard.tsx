@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, FileSpreadsheet, LoaderCircle, Upload } from "lucide-react";
+import { Check, FileCheck2, FileSpreadsheet, LoaderCircle, Upload, X } from "lucide-react";
 
 import { api, type ImportPreview, type OpeningPosition, type UUID } from "../lib/api";
 import { describeError } from "../lib/errors";
@@ -8,6 +8,13 @@ import Notice from "./Notice";
 import ImportSuccess from "./ImportSuccess";
 
 type ImportKind = "opening" | "transactions";
+
+const DATE_FORMAT_OPTIONS = [
+  ["%Y-%m-%d", "YYYY-MM-DD · 2026-09-30"],
+  ["%d/%m/%Y", "DD/MM/YYYY · 30/09/2026"],
+  ["%m/%d/%Y", "MM/DD/YYYY · 09/30/2026"],
+  ["%d-%m-%Y", "DD-MM-YYYY · 30-09-2026"],
+] as const;
 
 const OPENING_FIELDS = [
   ["as_of_date", "As-of date"],
@@ -23,6 +30,9 @@ const OPENING_FIELDS = [
   ["accounts_payable", "Accounts payable total"],
   ["supplier_name", "Supplier name"],
   ["payable_amount", "Supplier amount due"],
+  ["item_name", "Opening item name"],
+  ["item_quantity", "Opening item quantity"],
+  ["item_unit_cost", "Opening item unit cost"],
   ["owners_equity", "Owner equity"],
 ];
 
@@ -48,8 +58,10 @@ interface ImportWizardProps {
 export default function ImportWizard({ kind, businessId, onComplete }: ImportWizardProps) {
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
+  const [mappingChecked, setMappingChecked] = useState(false);
   const [mapping, setMapping] = useState<Record<string, string>>({});
   const [dateFormat, setDateFormat] = useState("%Y-%m-%d");
+  const [customDateFormat, setCustomDateFormat] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -61,6 +73,14 @@ export default function ImportWizard({ kind, businessId, onComplete }: ImportWiz
     setSuccess(null);
   }
 
+  function clearFile() {
+    setFile(null);
+    setPreview(null);
+    setMappingChecked(false);
+    setMapping({});
+    clearFeedback();
+  }
+
   async function previewFile(useMapping: boolean) {
     if (!file) return;
     clearFeedback();
@@ -70,10 +90,12 @@ export default function ImportWizard({ kind, businessId, onComplete }: ImportWiz
         ? await api.previewOpeningPositionImport(businessId, file, useMapping ? mapping : undefined, dateFormat)
         : await api.previewTransactionImport(businessId, file, useMapping ? mapping : undefined, dateFormat);
       setPreview(result);
+      setMappingChecked(useMapping);
       if (!useMapping) setMapping(result.suggested_mapping);
     } catch (cause) {
       setError(describeError(cause));
       setPreview(null);
+      setMappingChecked(false);
     } finally {
       setBusy(false);
     }
@@ -117,25 +139,34 @@ if (imported) return <ImportSuccess position={imported} onContinue={onComplete} 
       </div>
 
       <div className="import-controls">
-        <label className="file-picker">
-          <Upload size={17} />
-          <span>{file ? file.name : "Choose .csv or .xlsx"}</span>
-          <input
-            type="file"
-            accept=".csv,.xlsx"
-            onChange={(event) => {
-              setFile(event.target.files?.[0] ?? null);
-              setPreview(null);
-              setMapping({});
-              clearFeedback();
-            }}
-          />
-        </label>
+        <div className="file-picker-wrap">
+          <label className={`file-picker ${file ? "file-picker-selected" : ""}`}>
+            {file ? <FileCheck2 size={17} /> : <Upload size={17} />}
+            <span>{file ? `Selected: ${file.name}` : "Choose .csv or .xlsx"}</span>
+            <input
+              type="file"
+              accept=".csv,.xlsx"
+              onChange={(event) => {
+                setFile(event.target.files?.[0] ?? null);
+                setPreview(null);
+                setMapping({});
+                setMappingChecked(false);
+                clearFeedback();
+              }}
+            />
+          </label>
+          {file ? <button className="icon-button file-clear-button" type="button" aria-label="Remove selected file" title="Remove selected file" onClick={clearFile}><X size={16} /></button> : null}
+        </div>
         <label className="field date-format-field">
-          <span>CSV date format</span>
-          <span className="input-with-icon">
-            <input value={dateFormat} onChange={(event) => setDateFormat(event.target.value)} />
-          </span>
+          <span>Date format in your CSV</span>
+          <select value={customDateFormat ? "custom" : dateFormat} onChange={(event) => {
+            setCustomDateFormat(event.target.value === "custom");
+            if (event.target.value !== "custom") setDateFormat(event.target.value);
+          }}>
+            {DATE_FORMAT_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            <option value="custom">Custom format</option>
+          </select>
+          {customDateFormat ? <input value={dateFormat} onChange={(event) => setDateFormat(event.target.value)} placeholder="e.g. %d.%m.%Y" aria-label="Custom CSV date format" /> : null}
         </label>
         <button className="button button-secondary" type="button" disabled={!file || busy} onClick={() => previewFile(false)}>
           {busy ? <LoaderCircle className="spin" size={16} /> : null}
@@ -151,7 +182,7 @@ if (imported) return <ImportSuccess position={imported} onContinue={onComplete} 
               <p>{preview.row_count} data rows · first {preview.sample_rows.length} shown</p>
             </div>
             <button className="button button-secondary button-small" type="button" disabled={busy} onClick={() => previewFile(true)}>
-              Check mapped rows
+              {mappingChecked ? "Data validated" : "Validate imported data"}
             </button>
           </div>
           <div className="mapping-grid">
@@ -191,7 +222,7 @@ if (imported) return <ImportSuccess position={imported} onContinue={onComplete} 
             </div>
           ) : null}
           {kind === "opening" && preview.normalized_opening_position ? (
-            <p className="import-result">Mapped opening balances are ready for confirmation.</p>
+            <p className={`import-result ${mappingChecked ? "text-success" : ""}`}>{mappingChecked ? "Data validated. Opening balances are ready for confirmation." : "Review the mapping, then validate the imported data."}</p>
           ) : null}
           <div className="confirm-row">
             <span>{canConfirm ? "Ready to import after confirmation." : "Validate the mapping before importing."}</span>

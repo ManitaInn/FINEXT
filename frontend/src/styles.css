@@ -77,6 +77,9 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 14px; }
 .field { display: flex; min-width: 0; flex-direction: column; gap: 7px; color: var(--ink-soft); font-size: 11px; font-weight: 600; }
 .field > span:first-child { display: flex; min-height: 15px; align-items: baseline; gap: 7px; }
+.field:has(input[required]) > span:first-child::after,
+.field:has(select[required]) > span:first-child::after,
+.field:has(textarea[required]) > span:first-child::after { content: "*"; color: var(--accent-ink); font-weight: 700; }
 .field small { color: var(--muted); font-size: 10px; font-weight: 400; }
 .field input, .field select, .field textarea, .input-with-icon input { width: 100%; min-width: 0; min-height: 39px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); background: #fff; font-size: 12px; font-weight: 400; }
 .field textarea { min-height: 72px; resize: vertical; }
@@ -264,9 +267,15 @@ td strong { color: var(--ink); font-size: 11px; font-weight: 600; }
 
 .import-panel { padding: 21px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); }
 .import-controls { display: flex; align-items: end; gap: 10px; flex-wrap: wrap; }
-.file-picker { display: flex; min-width: 230px; min-height: 39px; flex: 1; align-items: center; gap: 9px; padding: 0 11px; border: 1px dashed var(--secondary); border-radius: 6px; color: var(--ink); background: var(--paper); font-size: 11px; cursor: pointer; }
+.file-picker-wrap { display: flex; min-width: 230px; flex: 1; align-items: center; gap: 7px; }
+.file-picker { display: flex; min-width: 0; min-height: 39px; flex: 1; align-items: center; gap: 9px; padding: 0 11px; border: 1px dashed var(--secondary); border-radius: 6px; color: var(--ink); background: var(--paper); font-size: 11px; cursor: pointer; }
+.file-picker span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-picker-selected { border-style: solid; border-color: #2E7D32; background: #E8F5E9; }
+.file-picker-selected svg { color: #2E7D32; }
+.file-clear-button { color: var(--danger); }
+.file-clear-button:hover { background: #ffebee; }
 .file-picker input { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
-.date-format-field { width: 175px; }
+.date-format-field { width: 260px; flex: 0 1 260px; }
 .input-with-icon { position: relative; display: flex; align-items: center; }
 .input-with-icon input { padding-right: 29px; font-family: "DM Mono", monospace; font-size: 10px; }
 .input-with-icon svg { position: absolute; right: 9px; color: var(--muted); }
@@ -277,7 +286,8 @@ td strong { color: var(--ink); font-size: 11px; font-weight: 600; }
 .mapping-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 11px; margin-bottom: 16px; }
 .mapping-grid .field input, .mapping-grid .field select { min-height: 34px; padding-top: 6px; padding-bottom: 6px; font-size: 10px; }
 .mapping-grid .field span { font-size: 10px; }
-.import-sample { max-height: 190px; border: 1px solid var(--line); border-radius: 5px; }
+.import-sample { max-height: 190px; overflow-x: auto; scrollbar-width: none; -ms-overflow-style: none; border: 1px solid var(--line); border-radius: 5px; }
+.import-sample::-webkit-scrollbar { display: none; }
 .import-sample table { min-width: 520px; }
 .import-sample td, .import-sample th { padding: 8px 10px; font-size: 10px; }
 .import-result { margin: 12px 0 0; font-size: 11px; }
