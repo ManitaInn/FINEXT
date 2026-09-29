@@ -23,9 +23,17 @@
 
 ## Implemented backend foundation
 
-Implemented endpoints:
-- `POST /business/` — create a business profile
-- `GET /business/{business_id}` — fetch a business profile
+Account endpoints:
+- `POST /auth/signup` — create an account and its business profile
+- `POST /auth/login` — sign in and start a server-managed session
+- `GET /auth/me` — restore the current account and setup status
+- `POST /auth/logout` — revoke the current session
+
+Business and financial endpoints require `Authorization: Bearer <access_token>`. The API checks account membership for each business. Balances, inventory, transactions, and transaction imports remain unavailable until an opening position has been saved.
+
+Business endpoints:
+- `POST /business/` — create an additional business for the signed-in account
+- `GET /business/{business_id}` — fetch an accessible business profile
 - `POST /business/{business_id}/opening-position` — set the opening financial position
 - `GET /business/{business_id}/opening-position` — fetch the opening financial position
 - `POST /business/{business_id}/transactions` — validate, process, and store a transaction

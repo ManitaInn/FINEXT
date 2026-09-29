@@ -1,7 +1,23 @@
 # API Contract — Backend Foundation
 
+## Account access
+
+### POST /auth/signup
+Create an account and its initial business profile. The account email, a password of at least 12 characters, and a `business` object with the business-profile fields are required. Signup creates a server-managed session and returns `access_token`, `token_type`, `user`, `business`, and `has_opening_position`.
+
+### POST /auth/login
+Request body: `email`, `password`. Returns the same session and account context as signup.
+
+### GET /auth/me
+Returns the signed-in user, their business profile, and whether opening-position setup is complete.
+
+### POST /auth/logout
+Revokes the current server-side session. Send the session token as a bearer token.
+
+All `/business` endpoints require `Authorization: Bearer <access_token>` and verify that the signed-in user is a member of the requested business. Workspace endpoints for balances, inventory, transactions, and transaction imports return `409` until an opening position is saved.
+
 ## POST /business/
-Create a business profile.
+Create an additional business for the signed-in user.
 Request body: business_name, owner_name, contact, business_type, location, years_of_operation, main_products_services (optional)
 Response: same fields + id (UUID)
 

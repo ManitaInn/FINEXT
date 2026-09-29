@@ -4,6 +4,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.dependencies import get_current_user, require_business_access
+from app.models.auth import BusinessMembership, User
 from app.models.business import Business
 from app.models.opening_position import OpeningPosition
 from app.models.party_balance import PartyBalance
@@ -42,19 +44,22 @@ def _opening_position_output(db: Session, position: OpeningPosition) -> OpeningP
 
 
 @router.post("/", response_model=BusinessOut)
-def create_business(payload: BusinessCreate, db: Session = Depends(get_db)):
+def create_business(
+    payload: BusinessCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     business = Business(**payload.model_dump())
     db.add(business)
+    db.flush()
+    db.add(BusinessMembership(user_id=current_user.id, business_id=business.id))
     db.commit()
     db.refresh(business)
     return business
 
 
 @router.get("/{business_id}", response_model=BusinessOut)
-def get_business(business_id: uuid.UUID, db: Session = Depends(get_db)):
-    business = db.query(Business).filter(Business.id == business_id).first()
-    if not business:
-        raise HTTPException(status_code=404, detail="Business not found")
+def get_business(business: Business = Depends(require_business_access)):
     return business
 
 
@@ -63,6 +68,7 @@ def create_opening_position(
     business_id: uuid.UUID,
     payload: OpeningPositionCreate,
     db: Session = Depends(get_db),
+    _business: Business = Depends(require_business_access),
 ):
     return save_opening_position(db, business_id, payload)
 
@@ -131,7 +137,11 @@ def save_opening_position(
 
 
 @router.get("/{business_id}/opening-position", response_model=OpeningPositionOut)
-def get_opening_position(business_id: uuid.UUID, db: Session = Depends(get_db)):
+def get_opening_position(
+    business_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    _business: Business = Depends(require_business_access),
+):
     position = (
         db.query(OpeningPosition)
         .filter(OpeningPosition.business_id == business_id)

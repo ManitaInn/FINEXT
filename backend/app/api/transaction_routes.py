@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.dependencies import require_completed_setup
 from app.models.business import Business
 from app.models.transaction import Transaction, TransactionType
 from app.schemas.transaction import TransactionCreate, TransactionOut
@@ -26,7 +27,12 @@ router = APIRouter(prefix="/business", tags=["transactions"])
 
 
 @router.post("/{business_id}/transactions", response_model=TransactionOut, status_code=201)
-def create_transaction(business_id: UUID, payload: TransactionCreate, db: Session = Depends(get_db)):
+def create_transaction(
+    business_id: UUID,
+    payload: TransactionCreate,
+    db: Session = Depends(get_db),
+    _business: Business = Depends(require_completed_setup),
+):
     try:
         validate_transaction(db, business_id, payload)
     except BusinessNotFoundError as exc:
@@ -68,6 +74,7 @@ def list_transactions(
     skip: int = 0,
     limit: int = Query(50, le=200),
     db: Session = Depends(get_db),
+    _business: Business = Depends(require_completed_setup),
 ):
     if db.get(Business, business_id) is None:
         raise HTTPException(status_code=404, detail=f"Business {business_id} not found")
@@ -84,7 +91,11 @@ def list_transactions(
 
 
 @router.get("/{business_id}/balances")
-def get_account_balances(business_id: UUID, db: Session = Depends(get_db)):
+def get_account_balances(
+    business_id: UUID,
+    db: Session = Depends(get_db),
+    _business: Business = Depends(require_completed_setup),
+):
     if db.get(Business, business_id) is None:
         raise HTTPException(status_code=404, detail=f"Business {business_id} not found")
 

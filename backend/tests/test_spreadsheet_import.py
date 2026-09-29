@@ -8,6 +8,7 @@ from openpyxl import Workbook
 from app.api import import_routes
 from app.api.import_routes import router as import_router
 from app.database import get_db
+from app.dependencies import require_business_access, require_completed_setup
 from app.services.validation import TransactionValidationError
 from app.services.spreadsheet_import import (
     SpreadsheetImportError,
@@ -144,6 +145,8 @@ def test_multipart_preview_endpoints_return_column_suggestions():
     app = FastAPI()
     app.include_router(import_router)
     app.dependency_overrides[get_db] = lambda: FakeDB()
+    app.dependency_overrides[require_business_access] = lambda: object()
+    app.dependency_overrides[require_completed_setup] = lambda: object()
     client = TestClient(app)
     business_id = "178413aa-c522-4d3f-91a7-1cba0e54ab1f"
 
@@ -193,6 +196,8 @@ def test_transaction_import_confirmation_rolls_back_when_one_row_fails(monkeypat
     app = FastAPI()
     app.include_router(import_router)
     app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[require_business_access] = lambda: object()
+    app.dependency_overrides[require_completed_setup] = lambda: object()
     client = TestClient(app)
     response = client.post(
         "/business/178413aa-c522-4d3f-91a7-1cba0e54ab1f/imports/transactions/confirm",

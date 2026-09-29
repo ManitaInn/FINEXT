@@ -1,6 +1,6 @@
 """Live end-to-end tests through the real API and the REAL database from your .env.
 
-Each test creates its own throwaway business and deletes it (with its rows) afterwards.
+Each test creates its own throwaway account and business and removes them afterwards.
 Run with:   pytest -m live
 """
 import uuid
@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from app.database import get_db
 from app.models.account_balance import AccountBalance
+from app.models.auth import AuthSession, BusinessMembership, User
 from app.models.business import Business
 from app.models.inventory_item import InventoryItem
 from app.models.opening_position import OpeningPosition
@@ -20,8 +21,6 @@ from app.models.transaction import Transaction
 
 pytestmark = pytest.mark.live
 
-# >>> Edit this to match POST /business/ in http://127.0.0.1:8000/docs <<<
-# (Try it out shows an example body; copy its field names.)
 BUSINESS_PAYLOAD = {
     "business_name": "Pytest Test Shop",
     "owner_name": "Test Owner",
@@ -42,8 +41,9 @@ def _key(business_id: str):
         return int(business_id)
 
 
-def _cleanup(business_id: str):
+def _cleanup(business_id: str, user_id: str):
     key = _key(business_id)
+    user_key = uuid.UUID(user_id)
     gen = get_db()
     db = next(gen)
     try:
@@ -53,7 +53,10 @@ def _cleanup(business_id: str):
         db.query(PartyBalance).filter(PartyBalance.business_id == key).delete()
         if hasattr(OpeningPosition, "business_id"):
             db.query(OpeningPosition).filter(OpeningPosition.business_id == key).delete()
+        db.query(BusinessMembership).filter(BusinessMembership.business_id == key).delete()
         db.query(Business).filter(Business.id == key).delete()
+        db.query(AuthSession).filter(AuthSession.user_id == user_key).delete()
+        db.query(User).filter(User.id == user_key).delete()
         db.commit()
     finally:
         gen.close()
@@ -67,15 +70,35 @@ def client():
 
 
 @pytest.fixture()
-def business_id(client):
-    response = client.post("/business/", json=BUSINESS_PAYLOAD)
-    assert response.status_code in (200, 201), (
-        f"Could not create the test business. Fix BUSINESS_PAYLOAD at the top of this file.\n"
+def signed_up_account(client):
+    signup_payload = {
+        "email": f"test-{uuid.uuid4().hex}@example.com",
+        "password": "Test-password-1234",
+        "business": BUSINESS_PAYLOAD,
+    }
+    response = client.post("/auth/signup", json=signup_payload)
+    assert response.status_code == 201, (
+        "Could not create the test account and business.\n"
         f"Status {response.status_code}: {response.text}"
     )
-    bid = str(response.json()["id"])
-    yield bid
-    _cleanup(bid)
+    result = response.json()
+    bid = str(result["business"]["id"])
+    user_id = str(result["user"]["id"])
+    client.headers["Authorization"] = f"Bearer {result['access_token']}"
+    yield result
+    client.headers.pop("Authorization", None)
+    _cleanup(bid, user_id)
+
+
+@pytest.fixture()
+def business_id(client, signed_up_account):
+    bid = str(signed_up_account["business"]["id"])
+    response = client.post(
+        f"/business/{bid}/opening-position",
+        json={"entry_method": "start_fresh"},
+    )
+    assert response.status_code == 200, response.text
+    return bid
 
 
 def post_tx(client, bid, **body):
@@ -95,6 +118,19 @@ def test_new_business_starts_at_zero_and_balanced(client, business_id):
     balances, balanced = get_balances(client, business_id)
     assert balanced
     assert all(v == 0 for v in balances.values())
+
+
+def test_workspace_requires_opening_position(client, signed_up_account):
+    business_id = str(signed_up_account["business"]["id"])
+    response = client.get(f"/business/{business_id}/balances")
+    assert response.status_code == 409
+
+    response = client.post(
+        f"/business/{business_id}/opening-position",
+        json={"entry_method": "start_fresh"},
+    )
+    assert response.status_code == 200, response.text
+    assert client.get(f"/business/{business_id}/balances").status_code == 200
 
 
 def test_realistic_flow(client, business_id):
@@ -145,11 +181,27 @@ def test_bad_input_is_rejected_by_the_api(client, business_id):
     assert post_tx(client, business_id, transaction_type="transfer", amount="10").status_code == 422
 
 
-def test_unknown_business_returns_404(client):
+def test_unknown_business_returns_404(client, business_id):
     ghost = str(uuid.uuid4())
     assert post_tx(client, ghost, transaction_type="sale", amount="10").status_code == 404
     assert client.get(f"/business/{ghost}/balances").status_code == 404
     assert client.get(f"/business/{ghost}/transactions").status_code == 404
+
+
+def test_business_data_requires_an_authenticated_session(client, business_id):
+    authorization = client.headers.pop("Authorization", None)
+    try:
+        assert client.get(f"/business/{business_id}/balances").status_code == 401
+        assert client.get(f"/business/{business_id}").status_code == 401
+    finally:
+        if authorization:
+            client.headers["Authorization"] = authorization
+
+
+def test_logout_revokes_the_session(client, business_id):
+    response = client.post("/auth/logout")
+    assert response.status_code == 204
+    assert client.get(f"/business/{business_id}/balances").status_code == 401
 
 
 def test_inventory_uses_weighted_average_cost(client, business_id):
