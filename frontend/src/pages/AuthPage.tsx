@@ -117,9 +117,9 @@ export default function AuthPage({ onAuthenticated, initialMode = "signup", onBa
           <p>{subheading}</p>
         </div>
       </div>
-      <section className="surface auth-surface">
+      <section className={`surface auth-surface ${isSignup ? "" : "auth-surface-login"}`}>
 
-        <form className="form-grid auth-form" onSubmit={submit}>
+        <form className={`form-grid auth-form ${isSignup ? "" : "auth-form-login"}`} onSubmit={submit}>
           {!onBusinessStep ? (
             <>
               <label className="field"><span>Email address</span><input autoComplete="email" required type="email" value={email} onChange={(event) => setEmail(event.target.value)} /></label>

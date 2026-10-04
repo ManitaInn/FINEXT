@@ -4,3 +4,7 @@ export { default as OpeningPositionPage } from "./OpeningPositionPage";
 export { default as BookkeepingPage } from "./BookkeepingPage";
 export { default as InventoryPage } from "./InventoryPage";
 export { default as BalancesPage } from "./BalancesPage";
+export { default as StatementsPage } from "./StatementsPage";
+export { default as RiskDashboardPage } from "./RiskDashboardPage";
+export { default as PlatformPolicyPage } from "./PlatformPolicyPage";
+export { default as GlossaryPage } from "./GlossaryPage";

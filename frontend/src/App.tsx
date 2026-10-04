@@ -1,10 +1,14 @@
 import { useEffect, useState } from "react";
 import {
   Boxes,
+  BookOpen,
   Building2,
+  FileText,
   LayoutDashboard,
   Menu,
   ReceiptText,
+  ShieldCheck,
+  ShieldAlert,
   Wallet,
 } from "lucide-react";
 
@@ -19,17 +23,25 @@ import {
   BusinessProfilePage,
   InventoryPage,
   OpeningPositionPage,
+  RiskDashboardPage,
+  StatementsPage,
+  PlatformPolicyPage,
+  GlossaryPage,
 } from "./pages";
 
 
-type PageKey = "balances" | "bookkeeping" | "inventory" | "profile" | "opening";
+type PageKey = "balances" | "bookkeeping" | "inventory" | "statements" | "risk" | "profile" | "opening" | "policy" | "glossary";
 
-const NAV_ITEMS: { key: PageKey; label: string; icon: typeof LayoutDashboard; group: "workspace" | "setup" }[] = [
+const NAV_ITEMS: { key: PageKey; label: string; icon: typeof LayoutDashboard; group: "workspace" | "setup" | "help" }[] = [
   { key: "balances", label: "Overview", icon: LayoutDashboard, group: "workspace" },
   { key: "bookkeeping", label: "Bookkeeping", icon: ReceiptText, group: "workspace" },
   { key: "inventory", label: "Inventory overview", icon: Boxes, group: "workspace" },
+  { key: "statements", label: "Statements", icon: FileText, group: "workspace" },
+  { key: "risk", label: "Risk dashboard", icon: ShieldAlert, group: "workspace" },
   { key: "opening", label: "Starting balances", icon: Wallet, group: "setup" },
   { key: "profile", label: "Business profile", icon: Building2, group: "setup" },
+  { key: "policy", label: "Platform policy", icon: ShieldCheck, group: "setup" },
+  { key: "glossary", label: "Finance glossary", icon: BookOpen, group: "help" },
 ];
 
 export default function App() {
@@ -38,7 +50,7 @@ export default function App() {
   const [sessionChecked, setSessionChecked] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const business = authContext?.business ?? null;
-  const [entryView, setEntryView] = useState<"welcome" | "auth">("welcome");
+  const [entryView, setEntryView] = useState<"welcome" | "auth" | "policy" | "glossary">("welcome");
   const [authMode, setAuthMode] = useState<"signup" | "login">("signup");
 
   useEffect(() => {
@@ -90,22 +102,42 @@ export default function App() {
 
   function renderPage() {
     if (!authContext) return null;
-    if (!authContext.has_opening_position && activePage !== "profile") {
+    if (!authContext.has_opening_position && activePage !== "profile" && activePage !== "policy" && activePage !== "glossary") {
       return <OpeningPositionPage businessId={authContext.business.id} onComplete={completeOpeningSetup} />;
     }
     if (activePage === "profile") return <BusinessProfilePage business={authContext.business} email={authContext.user.email} onLogout={logout} />;
+    if (activePage === "policy") return <PlatformPolicyPage onBack={() => setActivePage("balances")} backLabel="Back to overview" />;
+    if (activePage === "glossary") return <GlossaryPage onBack={() => setActivePage("balances")} backLabel="Back to overview" />;
     if (activePage === "opening") return <OpeningPositionPage businessId={authContext.business.id} onComplete={completeOpeningSetup} />;
     if (activePage === "bookkeeping") return <BookkeepingPage businessId={authContext.business.id} />;
     if (activePage === "inventory") return <InventoryPage businessId={authContext.business.id} />;
+    if (activePage === "statements") return <StatementsPage businessId={authContext.business.id} />;
+    if (activePage === "risk") return <RiskDashboardPage businessId={authContext.business.id} />;
     return <BalancesPage businessId={authContext.business.id} />;
   }
 
   if (!sessionChecked) return <LoadingState label="Checking your account" variant="page" />;
   if (!authContext) {
+    if (entryView === "glossary") {
+      return (
+        <main className="page-content">
+          <GlossaryPage onBack={() => setEntryView("welcome")} backLabel="Back to welcome" />
+        </main>
+      );
+    }
+    if (entryView === "policy") {
+      return (
+        <main className="page-content">
+          <PlatformPolicyPage onBack={() => setEntryView("welcome")} backLabel="Back to welcome" />
+        </main>
+      );
+    }
     return entryView === "welcome" ? (
       <WelcomePage
         onSetUp={() => { setAuthMode("signup"); setEntryView("auth"); }}
         onLogin={() => { setAuthMode("login"); setEntryView("auth"); }}
+        onViewPolicy={() => setEntryView("policy")}
+        onViewGlossary={() => setEntryView("glossary")}
       />
     ) : (
       <AuthPage initialMode={authMode} onBack={() => setEntryView("welcome")} onAuthenticated={handleAuthenticated} />
@@ -148,6 +180,12 @@ export default function App() {
                 <Icon size={18} strokeWidth={1.8} /><span>{label}</span>
               </button>
             ))}
+          <span className="nav-label nav-label-spaced">HELP & LEARNING</span>
+          {NAV_ITEMS.filter((item) => item.group === "help").map(({ key, label, icon: Icon }) => (
+            <button className={`nav-link ${activePage === key ? "nav-link-active" : ""}`} key={key} type="button" onClick={() => { setActivePage(key); setMobileNavOpen(false); }}>
+              <Icon size={18} strokeWidth={1.8} /><span>{label}</span>
+            </button>
+          ))}
         </nav>
       </aside>
 
