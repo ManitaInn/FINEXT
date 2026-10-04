@@ -137,6 +137,119 @@ export interface AccountBalances {
   equation_balanced: boolean;
 }
 
+export interface IncomeStatement {
+  revenue: DecimalValue;
+  cost_of_goods_sold: DecimalValue;
+  gross_profit: DecimalValue;
+  operating_expenses: DecimalValue;
+  interest_expense: DecimalValue;
+  net_income: DecimalValue;
+}
+
+export interface BalanceSheet {
+  assets_total: DecimalValue;
+  liabilities_total: DecimalValue;
+  equity_total: DecimalValue;
+  balance_check: boolean;
+}
+
+export interface CashFlowCategory {
+  inflows: DecimalValue;
+  outflows: DecimalValue;
+  net: DecimalValue;
+}
+
+export interface CashFlowStatement {
+  operating_activities: CashFlowCategory;
+  investing_activities: CashFlowCategory;
+  financing_activities: CashFlowCategory;
+  net_cash_change: DecimalValue;
+}
+
+export interface FinancialStatements {
+  income_statement: IncomeStatement;
+  balance_sheet: BalanceSheet;
+  cash_flow_statement: CashFlowStatement;
+}
+
+export interface RiskMetrics {
+  gross_profit: DecimalValue;
+  net_income: DecimalValue;
+  gross_profit_margin: DecimalValue;
+  net_profit_margin: DecimalValue;
+  current_assets: DecimalValue;
+  current_liabilities: DecimalValue;
+  working_capital: DecimalValue;
+  current_ratio: DecimalValue;
+  debt_to_equity_ratio: DecimalValue;
+  debt_to_asset_ratio: DecimalValue;
+  operating_cash_flow: DecimalValue;
+}
+
+export interface RiskSignal {
+  category: string;
+  severity: "low" | "medium" | "high";
+  metric: string;
+  value: DecimalValue;
+  threshold: DecimalValue;
+  detected_pattern: string;
+  supporting_indicator: string;
+  explanation: string;
+}
+
+export interface AIHealthPrediction {
+  available: boolean;
+  status: "ready" | "fallback";
+  model: string;
+  prediction: "Healthy" | "Needs Attention" | "At Risk";
+  confidence: number;
+  message: string;
+  training_samples: number;
+  fallback_used?: boolean;
+  features?: Record<string, number>;
+}
+
+export interface RepaymentCapacity {
+  debt_service_coverage_ratio: DecimalValue;
+  monthly_cash_generation: DecimalValue;
+  recommended_limit: DecimalValue;
+  capacity_status: "Strong" | "Moderate" | "Weak";
+}
+
+export interface LoanReadinessProfile {
+  score: number;
+  status: "Eligible" | "Borderline" | "Not Ready";
+  decision: "Approved" | "Review" | "Declined";
+  summary: string;
+  key_factors: string[];
+  repayment_capacity?: RepaymentCapacity;
+  metrics_snapshot: Record<string, DecimalValue>;
+}
+
+export interface RiskAnalysis {
+  metrics: RiskMetrics;
+  signals: RiskSignal[];
+  overall_health: "Healthy" | "Needs Attention" | "At Risk";
+  risk_count: number;
+  ai_prediction?: AIHealthPrediction;
+  loan_readiness?: LoanReadinessProfile;
+}
+
+export interface PlatformPolicySection {
+  title: string;
+  summary: string;
+  controls: string[];
+}
+
+export interface PlatformPolicy {
+  title: string;
+  version: string;
+  status: string;
+  prepared_on: string;
+  notice: string;
+  sections: PlatformPolicySection[];
+}
+
 export interface ImportPreview {
   headers: string[];
   suggested_mapping: Record<string, string>;
@@ -202,6 +315,8 @@ function importForm(file: File, mapping?: Record<string, string>, dateFormat?: s
 export const api = {
   health: () => request<{ status: string }>("/health"),
 
+  getPlatformPolicy: () => request<PlatformPolicy>("/platform-policy/"),
+
   signup: (payload: SignupPayload) => request<AuthResponse>("/auth/signup", jsonBody(payload)),
 
   login: (payload: { email: string; password: string }) =>
@@ -249,6 +364,15 @@ export const api = {
 
   getBalances: (businessId: UUID) =>
     request<AccountBalances>(`/business/${encodeURIComponent(businessId)}/balances`),
+
+  getFinancialStatements: (businessId: UUID) =>
+    request<FinancialStatements>(`/business/${encodeURIComponent(businessId)}/financial-statements`),
+
+  getRiskAnalysis: (businessId: UUID) =>
+    request<RiskAnalysis>(`/business/${encodeURIComponent(businessId)}/risk-analysis`),
+
+  getLoanReadiness: (businessId: UUID) =>
+    request<LoanReadinessProfile>(`/business/${encodeURIComponent(businessId)}/loan-readiness`),
 
   listInventoryItems: (businessId: UUID) =>
     request<InventoryItem[]>(`/business/${encodeURIComponent(businessId)}/inventory-items`),

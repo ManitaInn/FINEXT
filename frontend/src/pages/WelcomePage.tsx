@@ -3,6 +3,8 @@ import { ReceiptText, ShieldAlert, TrendingUp } from "lucide-react";
 interface WelcomePageProps {
   onSetUp: () => void;
   onLogin: () => void;
+  onViewPolicy: () => void;
+  onViewGlossary: () => void;
 }
 
 const BENEFITS = [
@@ -59,7 +61,7 @@ function ShopIllustration() {
   );
 }
 
-export default function WelcomePage({ onSetUp, onLogin }: WelcomePageProps) {
+export default function WelcomePage({ onSetUp, onLogin, onViewPolicy, onViewGlossary }: WelcomePageProps) {
   return (
     <main className="welcome-page">
 
@@ -88,6 +90,10 @@ export default function WelcomePage({ onSetUp, onLogin }: WelcomePageProps) {
             Already have an account?{" "}
             <button type="button" className="link-button" onClick={onLogin}>Log in</button>
           </p>
+          <div className="welcome-resource-links">
+            <button type="button" className="link-button" onClick={onViewGlossary}>Finance glossary</button>
+            <button type="button" className="link-button" onClick={onViewPolicy}>Platform policy</button>
+          </div>
         </section>
 
         <div className="surface welcome-art">

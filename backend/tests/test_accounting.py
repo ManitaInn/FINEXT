@@ -26,6 +26,11 @@ from app.services.accounting import (
     ensure_balances,
     resolve_paid,
 )
+from app.services.financial_statements import (
+    build_balance_sheet,
+    build_cash_flow_statement,
+    build_income_statement,
+)
 from app.services.validation import (
     BusinessNotFoundError,
     TransactionValidationError,
@@ -514,6 +519,79 @@ def test_opening_field_map_matches_the_model():
         f"OPENING_FIELD_MAP in services/accounting.py uses names that OpeningPosition "
         f"does not have: {missing}. Change them to your real column names."
     )
+
+
+def test_income_statement_uses_standard_accounting_totals(monkeypatch):
+    rows = {
+        A.REVENUE.value: SimpleNamespace(balance=D("1200.00")),
+        A.COGS.value: SimpleNamespace(balance=D("600.00")),
+        A.OPERATING_EXPENSE.value: SimpleNamespace(balance=D("250.00")),
+        A.INTEREST_EXPENSE.value: SimpleNamespace(balance=D("50.00")),
+    }
+    monkeypatch.setattr(
+        "app.services.financial_statements.ensure_balances",
+        lambda db, business_id: rows,
+    )
+
+    statement = build_income_statement(None, uuid.uuid4())
+
+    assert statement["revenue"] == D("1200.00")
+    assert statement["cost_of_goods_sold"] == D("600.00")
+    assert statement["gross_profit"] == D("600.00")
+    assert statement["operating_expenses"] == D("250.00")
+    assert statement["net_income"] == D("300.00")
+
+
+def test_balance_sheet_uses_balances_and_equity(monkeypatch):
+    rows = {
+        A.CASH.value: SimpleNamespace(balance=D("500.00")),
+        A.BANK.value: SimpleNamespace(balance=D("1500.00")),
+        A.INVENTORY.value: SimpleNamespace(balance=D("750.00")),
+        A.ACCOUNTS_PAYABLE.value: SimpleNamespace(balance=D("300.00")),
+        A.LOANS.value: SimpleNamespace(balance=D("500.00")),
+        A.OWNER_CAPITAL.value: SimpleNamespace(balance=D("1600.00")),
+        A.OWNER_WITHDRAWAL.value: SimpleNamespace(balance=D("50.00")),
+        A.REVENUE.value: SimpleNamespace(balance=D("900.00")),
+        A.COGS.value: SimpleNamespace(balance=D("300.00")),
+        A.OPERATING_EXPENSE.value: SimpleNamespace(balance=D("150.00")),
+        A.INTEREST_EXPENSE.value: SimpleNamespace(balance=D("50.00")),
+    }
+    monkeypatch.setattr(
+        "app.services.financial_statements.ensure_balances",
+        lambda db, business_id: rows,
+    )
+
+    sheet = build_balance_sheet(None, uuid.uuid4())
+
+    assert sheet["assets_total"] == D("2750.00")
+    assert sheet["liabilities_total"] == D("800.00")
+    assert sheet["equity_total"] == D("1950.00")
+    assert sheet["balance_check"] is True
+
+
+def test_cash_flow_statement_reports_cash_movement_categories(monkeypatch):
+    txns = [
+        SimpleNamespace(transaction_type="sale", amount=D("0"), amount_paid=D("600.00"), payment_method="cash"),
+        SimpleNamespace(transaction_type="operating_expense", amount=D("200.00"), amount_paid=D("200.00"), payment_method="cash"),
+        SimpleNamespace(transaction_type="fixed_asset_purchase", amount=D("500.00"), amount_paid=D("500.00"), payment_method="bank"),
+        SimpleNamespace(transaction_type="loan_received", amount=D("400.00"), amount_paid=D("400.00"), payment_method="cash"),
+        SimpleNamespace(transaction_type="owner_withdrawal", amount=D("100.00"), amount_paid=D("100.00"), payment_method="cash"),
+    ]
+    monkeypatch.setattr(
+        "app.services.financial_statements.Transaction",
+        SimpleNamespace(query=lambda *args, **kwargs: None),
+    )
+    monkeypatch.setattr(
+        "app.services.financial_statements._list_transactions",
+        lambda db, business_id, start_date=None, end_date=None: txns,
+    )
+
+    flow = build_cash_flow_statement(None, uuid.uuid4())
+
+    assert flow["operating_activities"]["net"] == D("400.00")
+    assert flow["investing_activities"]["net"] == D("-500.00")
+    assert flow["financing_activities"]["net"] == D("300.00")
+    assert flow["net_cash_change"] == D("200.00")
 
 
 def test_balances_are_seeded_from_the_opening_position():
