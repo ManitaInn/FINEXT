@@ -32,21 +32,16 @@ const OPENING_FIELDS = [
   ["accounts_payable", "Accounts payable total"],
   ["supplier_name", "Supplier name"],
   ["payable_amount", "Supplier amount due"],
-  ["item_name", "Opening item name"],
-  ["item_quantity", "Opening item quantity"],
-  ["item_unit_cost", "Opening item unit cost"],
   ["owners_equity", "Owner equity"],
 ];
 
 const TRANSACTION_FIELDS = [
   ["transaction_date", "Transaction date"],
   ["transaction_type", "Transaction type"],
-  ["amount", "Amount (omit for inventory sold)"],
+  ["amount", "Amount"],
   ["amount_paid", "Amount paid"],
   ["payment_method", "Payment account"],
   ["to_account", "Transfer destination"],
-  ["item_name", "Inventory item"],
-  ["quantity", "Quantity"],
   ["party_name", "Customer or supplier"],
   ["description", "Description"],
 ];

@@ -3,6 +3,7 @@ import { CloudOff, LoaderCircle, RefreshCw } from "lucide-react";
 
 import { api, type SyncStatus } from "../lib/api";
 import { describeError } from "../lib/errors";
+import { askConfirm } from "./Dialog";
 import Notice from "./Notice";
 
 const POLL_MS = 20_000;
@@ -64,9 +65,15 @@ export default function SyncBanner() {
               <RefreshCw size={14} /> Retry
             </button>
             <button className="button button-secondary" type="button" disabled={busy} onClick={() => {
-              if (window.confirm("Discard this offline change? It will not be recorded in Supabase and will disappear from this computer.")) {
-                void act(() => api.discardSyncEntry(entry.id));
-              }
+              void askConfirm({
+                title: "Discard this offline change?",
+                message: "It will not be saved online and will disappear from this computer. This can't be undone.",
+                confirmLabel: "Discard change",
+                tone: "danger",
+                icon: "trash",
+              }).then((confirmed) => {
+                if (confirmed) void act(() => api.discardSyncEntry(entry.id));
+              });
             }}>
               Discard
             </button>

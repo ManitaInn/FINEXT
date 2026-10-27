@@ -18,6 +18,7 @@ export type TransactionType =
   | "repairs"
   | "fees_licences"
   | "other_cost"
+  | "goods_for_resale"
   | "stock_materials"
   | "equipment_purchase"
   | "income_tax"
@@ -50,6 +51,8 @@ export interface BusinessCreate {
   main_products_services?: string | null;
   currency?: string;
 }
+
+export type BusinessProfileUpdate = Required<Omit<BusinessCreate, "currency">>;
 
 export interface Business extends Omit<BusinessCreate, "currency"> {
   id: UUID;
@@ -100,12 +103,6 @@ export interface PartyOpeningBalance {
   amount: DecimalInput;
 }
 
-export interface OpeningInventoryItem {
-  item_name: string;
-  quantity: DecimalInput;
-  unit_cost: DecimalInput;
-}
-
 export interface OpeningPositionCreate {
   entry_method: "start_fresh" | "historical" | "import";
   as_of_date?: string | null;
@@ -123,6 +120,7 @@ export interface OpeningPositionCreate {
   short_term_borrowings?: DecimalInput | null;
   long_term_loans?: DecimalInput | null;
   long_term_loans_term_months?: number | null;
+  fixed_assets_useful_life_years?: number | null;
   lease_obligations?: DecimalInput | null;
   accounts_payable?: DecimalInput | null;
   customer_deposits?: DecimalInput | null;
@@ -130,10 +128,22 @@ export interface OpeningPositionCreate {
   taxes_payable?: DecimalInput | null;
   retained_earnings?: DecimalInput | null;
   owners_equity?: DecimalInput | null;
+  revenue?: DecimalInput | null;
+  other_income?: DecimalInput | null;
+  cost_of_goods_sold?: DecimalInput | null;
+  wages_expense?: DecimalInput | null;
+  rent_expense?: DecimalInput | null;
+  utilities_expense?: DecimalInput | null;
+  marketing_expense?: DecimalInput | null;
+  transport_expense?: DecimalInput | null;
+  depreciation_expense?: DecimalInput | null;
+  other_operating_expenses?: DecimalInput | null;
+  interest_expense?: DecimalInput | null;
+  income_tax_expense?: DecimalInput | null;
+  owner_drawings?: DecimalInput | null;
   customer_receivables?: PartyOpeningBalance[];
   customer_deposit_balances?: PartyOpeningBalance[];
   supplier_payables?: PartyOpeningBalance[];
-  opening_inventory_items?: OpeningInventoryItem[];
 }
 
 export interface OpeningPosition extends OpeningPositionCreate {
@@ -221,13 +231,13 @@ export interface MonthEndCloseRequest {
   period: string;
   accruals: MonthEndExpenseAdjustment[];
   prepaid_releases: MonthEndExpenseAdjustment[];
-  stock_counts: Array<{ item_name: string; actual_quantity: DecimalInput }>;
+  stock_counts?: Array<{ item_name: string; actual_quantity: DecimalInput }>;
 }
 
 export interface MonthEndPreview {
   period: string;
   close_date: string;
-  depreciation: Array<{ asset_id: number; asset_name: string; months: number; amount: DecimalValue }>;
+  depreciation: Array<{ asset_id: number | null; asset_name: string; months: number; amount: DecimalValue }>;
   accruals: MonthEndExpenseAdjustment[];
   prepaid_releases: MonthEndExpenseAdjustment[];
   stock_count_adjustments: Array<{
@@ -252,6 +262,7 @@ export interface MonthEndPreview {
     start_date: string;
     outstanding_balance: DecimalValue;
   }>;
+  opening_equipment_needs_life?: { net_value: DecimalValue } | null;
   journal_lines: Array<{ account: string; change: DecimalValue }>;
 }
 
@@ -259,6 +270,12 @@ export interface MonthEndClose {
   period: string;
   closed_at: string;
   journal_entry_id: number | null;
+  details?: {
+    request?: { accruals?: MonthEndExpenseAdjustment[]; prepaid_releases?: MonthEndExpenseAdjustment[] };
+    depreciation?: Array<{ asset_name: string; months: number; amount: DecimalValue }>;
+    loan_reclassifications?: Array<{ loan_id: number; lender: string; current_portion_change?: DecimalValue }>;
+  };
+  journal_lines?: Array<{ account_name: string; debit: DecimalValue; credit: DecimalValue }>;
 }
 
 export interface InventoryItemCreate {
@@ -510,6 +527,12 @@ export interface LoanReadinessProfile {
 
 export interface RiskAnalysis {
   metrics: RiskMetrics;
+  monthly_history: Array<{
+    month: string;
+    revenue: DecimalValue;
+    net_income: DecimalValue;
+    operating_cash_flow: DecimalValue;
+  }>;
   ratio_framework: RatioFramework;
   signals: RiskSignal[];
   overall_health: "Healthy" | "Needs Attention" | "At Risk";
@@ -568,6 +591,21 @@ const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "http://localhost:800
   "",
 );
 
+// Pages unmount when the user navigates, so returning to a page otherwise
+// repeats the same remote reads. Keep a small, session-scoped cache for quick
+// back navigation and discard it as soon as any write succeeds.
+const GET_CACHE_TTL_MS = 60_000;
+const getCache = new Map<string, { expiresAt: number; value: unknown }>();
+const getInFlight = new Map<string, Promise<unknown>>();
+let getCacheGeneration = 0;
+
+/** Forget remembered results so the next load fetches fresh data (used by Refresh buttons). */
+export function clearGetCache() {
+  getCacheGeneration += 1;
+  getCache.clear();
+  getInFlight.clear();
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   const token = sessionStorage.getItem(SESSION_TOKEN_KEY);
@@ -576,19 +614,47 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers.set("Content-Type", "application/json");
   }
 
-  const response = await fetch(`${API_BASE_URL}${path}`, { ...init, headers });
-  const responseBody: unknown = await response.json().catch(() => null);
-
-  if (!response.ok) {
-    const detail =
-      responseBody && typeof responseBody === "object" && "detail" in responseBody
-        ? responseBody.detail
-        : responseBody;
-    const message = typeof detail === "string" ? detail : JSON.stringify(detail ?? response.statusText);
-    throw new ApiError(message, response.status, detail);
+  const method = (init.method || "GET").toUpperCase();
+  const cacheKey = method === "GET" && !path.startsWith("/sync/status")
+    ? `${token ?? "anonymous"}:${API_BASE_URL}${path}`
+    : null;
+  if (cacheKey) {
+    const cached = getCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) return cached.value as T;
+    if (cached) getCache.delete(cacheKey);
+    const pending = getInFlight.get(cacheKey);
+    if (pending) return pending as Promise<T>;
   }
+  const cacheGeneration = getCacheGeneration;
 
-  return responseBody as T;
+  const fetchRequest = async (): Promise<T> => {
+    const response = await fetch(`${API_BASE_URL}${path}`, { ...init, headers });
+    const responseBody: unknown = await response.json().catch(() => null);
+
+    if (!response.ok) {
+      const detail =
+        responseBody && typeof responseBody === "object" && "detail" in responseBody
+          ? responseBody.detail
+          : responseBody;
+      const message = typeof detail === "string" ? detail : JSON.stringify(detail ?? response.statusText);
+      throw new ApiError(message, response.status, detail);
+    }
+
+    if (method !== "GET") clearGetCache();
+    else if (cacheKey && cacheGeneration === getCacheGeneration) {
+      getCache.set(cacheKey, { value: responseBody, expiresAt: Date.now() + GET_CACHE_TTL_MS });
+    }
+    return responseBody as T;
+  };
+
+  if (!cacheKey) return fetchRequest();
+  const pending = fetchRequest();
+  getInFlight.set(cacheKey, pending);
+  try {
+    return await pending;
+  } finally {
+    if (getInFlight.get(cacheKey) === pending) getInFlight.delete(cacheKey);
+  }
 }
 
 async function requestBlob(path: string): Promise<Blob> {
@@ -684,6 +750,12 @@ export const api = {
       { method: "DELETE" },
     ),
 
+  updateBusiness: (businessId: UUID, payload: BusinessProfileUpdate) =>
+    request<Business>(`/business/${encodeURIComponent(businessId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+
   updateBusinessFinancialSettings: (businessId: UUID, payload: { currency: string }) =>
     request<Business>(
       `/business/${encodeURIComponent(businessId)}/financial-settings`,
@@ -718,6 +790,12 @@ export const api = {
 
   listLoans: (businessId: UUID) =>
     request<LoanRecord[]>(`/business/${encodeURIComponent(businessId)}/loans`),
+
+  setOpeningEquipmentLife: (businessId: UUID, usefulLifeYears: number) =>
+    request<{ useful_life_years: number }>(
+      `/business/${encodeURIComponent(businessId)}/opening-equipment`,
+      { method: "PATCH", body: JSON.stringify({ useful_life_years: usefulLifeYears }) },
+    ),
 
   setLoanTerm: (businessId: UUID, loanId: number, termMonths: number) =>
     request<LoanRecord>(

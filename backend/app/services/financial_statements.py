@@ -38,7 +38,11 @@ def _list_transactions(db: Session, business_id, start_date=None, end_date=None)
     return query.order_by(Transaction.transaction_date.asc(), Transaction.id.asc()).all()
 
 
-def _journal_totals(db: Session, business_id, start_date=None, end_date=None):
+OPENING_SOURCE = "opening_position"
+
+
+def _journal_totals(db: Session, business_id, start_date=None, end_date=None, opening=None):
+    """Natural-balance totals per account; `opening` = "only" or "exclude" filters onboarding entries."""
     query = (
         db.query(JournalLine.account_name, JournalLine.debit, JournalLine.credit)
         .join(JournalEntry, JournalEntry.id == JournalLine.journal_entry_id)
@@ -48,6 +52,10 @@ def _journal_totals(db: Session, business_id, start_date=None, end_date=None):
         query = query.filter(JournalEntry.entry_date >= start_date)
     if end_date is not None:
         query = query.filter(JournalEntry.entry_date <= end_date)
+    if opening == "only":
+        query = query.filter(JournalEntry.source_type == OPENING_SOURCE)
+    elif opening == "exclude":
+        query = query.filter(JournalEntry.source_type != OPENING_SOURCE)
 
     totals = {account.value: ZERO for account in AccountName}
     for account_name, debit, credit in query.all():
@@ -264,9 +272,33 @@ def build_template_statements(
         db,
         business_id,
     )
-    cash_flow = _indirect_cash_flow_statement(
-        current_income, current_balance_sheet, prior_balance_sheet
+    # Opening balances dated inside the period are where the business started, not cash it
+    # generated: they join the starting position, and their year-to-date profit and drawings
+    # stay out of this period's flows, so the statement reconciles to the change in cash.
+    opening_in_period = _journal_totals(
+        db, business_id, start_date=start_date, end_date=end_date, opening="only"
     )
+    if any(opening_in_period.values()):
+        start_totals = {
+            account: prior_balances[account] + opening_in_period[account]
+            for account in prior_balances
+        }
+        flow_activity = _journal_totals(
+            db, business_id, start_date=start_date, end_date=end_date, opening="exclude"
+        )
+        flow_income = _period_income_statement(flow_activity)
+        flow_start = _balance_sheet_from_totals(
+            start_totals, flow_income, start_date - timedelta(days=1), db, business_id
+        )
+        flow_end = {
+            **current_balance_sheet,
+            "owners_drawings": flow_activity[AccountName.OWNER_WITHDRAWAL.value],
+        }
+        cash_flow = _indirect_cash_flow_statement(flow_income, flow_end, flow_start)
+    else:
+        cash_flow = _indirect_cash_flow_statement(
+            current_income, current_balance_sheet, prior_balance_sheet
+        )
     return {
         "periods": {
             "current_start": start_date,
@@ -473,7 +505,7 @@ def build_cash_flow_statement(db: Session, business_id, start_date=None, end_dat
             operating_outflows += signed_cash_amount
         elif type_name in {
             "operating_expense", "rent", "wages", "utilities", "transport", "marketing",
-            "repairs", "fees_licences", "other_cost", "inventory_purchase", "stock_materials",
+            "repairs", "fees_licences", "other_cost", "goods_for_resale", "inventory_purchase", "stock_materials",
             "supplier_payment", "loan_interest_payment", "income_tax",
         }:
             operating_outflows += signed_cash_amount

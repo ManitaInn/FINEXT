@@ -140,6 +140,9 @@ def migrate_opening_position_metadata(target=None):
     additions = {
         "prepaid_expenses": "NUMERIC(14, 2)",
         "accumulated_depreciation": "NUMERIC(14, 2)",
+        "fixed_assets_useful_life_years": "INTEGER",
+        "opening_equipment_months_depreciated": "INTEGER",
+        "opening_equipment_depreciated": "NUMERIC(14, 2)",
         "other_long_term_assets": "NUMERIC(14, 2)",
         "short_term_bank_loans": "NUMERIC(14, 2)",
         "short_term_borrowings": "NUMERIC(14, 2)",
@@ -150,6 +153,19 @@ def migrate_opening_position_metadata(target=None):
         "accrued_expenses": "NUMERIC(14, 2)",
         "taxes_payable": "NUMERIC(14, 2)",
         "retained_earnings": "NUMERIC(14, 2)",
+        "revenue": "NUMERIC(14, 2)",
+        "other_income": "NUMERIC(14, 2)",
+        "cost_of_goods_sold": "NUMERIC(14, 2)",
+        "wages_expense": "NUMERIC(14, 2)",
+        "rent_expense": "NUMERIC(14, 2)",
+        "utilities_expense": "NUMERIC(14, 2)",
+        "marketing_expense": "NUMERIC(14, 2)",
+        "transport_expense": "NUMERIC(14, 2)",
+        "depreciation_expense": "NUMERIC(14, 2)",
+        "other_operating_expenses": "NUMERIC(14, 2)",
+        "interest_expense": "NUMERIC(14, 2)",
+        "income_tax_expense": "NUMERIC(14, 2)",
+        "owner_drawings": "NUMERIC(14, 2)",
     }
     missing = [(name, sql_type) for name, sql_type in additions.items() if name not in columns]
     if missing:

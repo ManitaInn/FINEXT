@@ -1,6 +1,6 @@
 from calendar import monthrange
 from datetime import date
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -22,7 +22,6 @@ from app.services.accounting import (
     AccountingEquationError,
     apply_transaction,
     build_effects,
-    get_balances,
     resolve_loan_account,
     resolve_paid,
 )
@@ -187,17 +186,6 @@ def _run_transaction_import(
                                     f"Tracked product cost must equal weighted-average cost ({tracked_cost})."
                                 )
                             payload.cost = tracked_cost
-                    elif payload.cost is None:
-                        balances = get_balances(db, business_id)
-                        sales = balances[A.REVENUE.value] - balances[A.SALES_RETURNS.value]
-                        cogs_history = balances[A.COGS.value]
-                        if sales <= 0 or cogs_history <= 0:
-                            raise ValueError(
-                                "Enter a cost estimate; there is not enough sales and cost history."
-                            )
-                        payload.cost = (
-                            payload.amount * cogs_history / sales
-                        ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
                 validate_transaction(db, business_id, payload)
                 cogs = apply_transaction(db, business_id, payload)
                 transaction = Transaction(

@@ -2,13 +2,12 @@ import { useEffect, useState } from "react";
 import {
   Building2,
   CalendarCheck,
+  ChevronLeft,
+  ChevronRight,
   FileText,
   LayoutDashboard,
   Menu,
-  PanelLeftClose,
-  PanelLeftOpen,
   ReceiptText,
-  ShieldCheck,
   ShieldAlert,
   Wallet,
   X,
@@ -19,8 +18,9 @@ import LoadingState from "./components/LoadingState";
 import Notice from "./components/Notice";
 import SyncBanner from "./components/SyncBanner";
 
-import { api, SESSION_TOKEN_KEY, type AuthContext, type AuthResponse, type BusinessWorkspace } from "./lib/api";
+import { api, SESSION_TOKEN_KEY, type AuthContext, type AuthResponse, type Business, type BusinessWorkspace } from "./lib/api";
 import { describeError } from "./lib/errors";
+import { setJumpMonth } from "./lib/businessOptions";
 import {
   AuthPage,
   BalancesPage,
@@ -44,7 +44,6 @@ const NAV_ITEMS: { key: PageKey; label: string; icon: typeof LayoutDashboard; gr
   { key: "risk", label: "Risk dashboard", icon: ShieldAlert, group: "workspace" },
   { key: "opening", label: "Starting balances", icon: Wallet, group: "setup" },
   { key: "profile", label: "Business profile", icon: Building2, group: "setup" },
-  { key: "policy", label: "Platform policy", icon: ShieldCheck, group: "setup" },
 ];
 
 export default function App() {
@@ -58,7 +57,7 @@ export default function App() {
     () => localStorage.getItem("finext.sidebarCollapsed") === "true",
   );
   const business = authContext?.business ?? null;
-  const [entryView, setEntryView] = useState<"welcome" | "auth" | "policy">("welcome");
+  const [entryView, setEntryView] = useState<"welcome" | "auth">("welcome");
   const [authMode, setAuthMode] = useState<"signup" | "login">("signup");
 
   useEffect(() => {
@@ -164,6 +163,11 @@ export default function App() {
     setActivePage("balances");
   }
 
+  function updateBusiness(updated: Business) {
+    setAuthContext((current) => current ? { ...current, business: { ...current.business, ...updated } } : current);
+    setBusinesses((current) => current.map((item) => item.id === updated.id ? { ...item, ...updated } : item));
+  }
+
   function selectBusiness(businessId: string) {
     const selected = businesses.find((item) => item.id === businessId);
     if (!selected) return;
@@ -182,30 +186,22 @@ export default function App() {
     if (!authContext.has_opening_position && activePage !== "profile" && activePage !== "policy") {
       return <OpeningPositionPage businessId={authContext.business.id} onComplete={completeOpeningSetup} />;
     }
-    if (activePage === "profile") return <BusinessProfilePage business={authContext.business} email={authContext.user.email} onLogout={logout} />;
-    if (activePage === "policy") return <PlatformPolicyPage onBack={() => setActivePage("balances")} backLabel="Back to overview" />;
+    if (activePage === "profile") return <BusinessProfilePage business={authContext.business} email={authContext.user.email} onBusinessUpdated={updateBusiness} onLogout={logout} onViewPolicy={() => setActivePage("policy")} />;
+    if (activePage === "policy") return <PlatformPolicyPage onBack={() => setActivePage("profile")} backLabel="Back to profile" />;
     if (activePage === "opening") return <OpeningPositionPage businessId={authContext.business.id} onComplete={completeOpeningSetup} />;
     if (activePage === "bookkeeping") return <BookkeepingPage businessId={authContext.business.id} />;
     if (activePage === "statements") return <StatementsPage businessId={authContext.business.id} />;
-    if (activePage === "month-end") return <MonthEndPage businessId={authContext.business.id} />;
+    if (activePage === "month-end") return <MonthEndPage businessId={authContext.business.id} onOpenMonth={(page, month) => { setJumpMonth(month); setActivePage(page); }} />;
     if (activePage === "risk") return <RiskDashboardPage businessId={authContext.business.id} />;
     return <BalancesPage businessId={authContext.business.id} />;
   }
 
   if (!sessionChecked) return <LoadingState label="Checking your account" variant="page" />;
   if (!authContext) {
-    if (entryView === "policy") {
-      return (
-        <main className="page-content">
-          <PlatformPolicyPage onBack={() => setEntryView("welcome")} backLabel="Back to welcome" />
-        </main>
-      );
-    }
     return entryView === "welcome" ? (
       <WelcomePage
         onSetUp={() => { setAuthMode("signup"); setEntryView("auth"); }}
         onLogin={() => { setAuthMode("login"); setEntryView("auth"); }}
-        onViewPolicy={() => setEntryView("policy")}
       />
     ) : (
       <AuthPage initialMode={authMode} onBack={() => setEntryView("welcome")} onAuthenticated={handleAuthenticated} />
@@ -217,8 +213,8 @@ export default function App() {
       <aside className={`sidebar ${mobileNavOpen ? "sidebar-open" : ""}`} aria-label="Main sidebar">
         <div className="sidebar-top">
           <a className="brand" href="#home" title="FINEXT" onClick={(event) => { event.preventDefault(); setActivePage("balances"); setMobileNavOpen(false); }}>
-            <Building2 className="brand-mark" size={20} aria-hidden="true" />
-            <span className="brand-word">FINEXT<small>SME FINANCE</small></span>
+            <img className="brand-mark" src="/finext-mark.png" alt="" />
+            <span className="brand-word">FINEXT</span>
           </a>
           <button
             className="icon-button sidebar-collapse-toggle"
@@ -228,15 +224,7 @@ export default function App() {
             title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
             onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
           >
-            {sidebarCollapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
-          </button>
-          <button
-            className="icon-button sidebar-mobile-close"
-            type="button"
-            aria-label="Close navigation"
-            onClick={() => setMobileNavOpen(false)}
-          >
-            <X size={20} />
+            {sidebarCollapsed ? <ChevronRight size={21} strokeWidth={2.5} /> : <ChevronLeft size={21} strokeWidth={2.5} />}
           </button>
         </div>
         <div className="sidebar-business" title={business?.business_name ?? "Active business"}>

@@ -35,6 +35,7 @@ class TransactionCreate(BaseModel):
     loan_id: Optional[int] = Field(default=None, gt=0)
     loan_account: Optional[str] = Field(default=None, exclude=True)
     current_portion_amount: Optional[Decimal] = Field(default=None, exclude=True)
+    current_portion_account: Optional[str] = Field(default=None, exclude=True)
     linked_transaction_id: Optional[int] = Field(default=None, gt=0, exclude=True)
     return_of_transaction_id: Optional[int] = Field(default=None, gt=0)
 

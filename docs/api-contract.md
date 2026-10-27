@@ -55,7 +55,6 @@ All opening balances must be non-negative and satisfy Assets = Liabilities + own
 
 When provided, customer allocations must sum to accounts_receivable and supplier allocations must sum to accounts_payable. These named balances are used to validate later customer and supplier payments; aggregate balances may be entered without named parties.
 
-When tracking named opening inventory, provide `opening_inventory_items` with `item_name`, `quantity`, and `unit_cost`. Their total must equal `inventory`; the items are saved with the opening position and are not entered again later.
 
 Response: opening-position fields + id, business_id, customer_receivables, supplier_payables
 
@@ -71,9 +70,9 @@ The ratio framework monitors current ratio monthly; gross margin, net margin, EB
 Fetch the opening financial position for a business.
 
 ## POST /business/{business_id}/transactions
-Record and process a transaction. Finance-team types include `product_sale`, `customer_deposit`, `deposit_application`, `sales_return`, `loan_received`, `owner_capital`, `other_income`, `rent`, `wages`, `utilities`, `transport`, `marketing`, `repairs`, `fees_licences`, `other_cost`, `stock_materials`, `equipment_purchase`, `loan_repayment`, `income_tax`, `owner_drawings`, and `transfer`. Existing transaction types remain accepted for compatibility. Dates cannot be in the future or in a closed period; amounts and applicable account/party balances are validated before processing.
+Record and process a transaction. Finance-team types include `product_sale`, `customer_deposit`, `deposit_application`, `sales_return`, `loan_received`, `owner_capital`, `other_income`, `rent`, `wages`, `utilities`, `transport`, `marketing`, `repairs`, `fees_licences`, `other_cost`, `goods_for_resale`, `stock_materials`, `equipment_purchase`, `loan_repayment`, `income_tax`, `owner_drawings`, and `transfer`. Existing transaction types remain accepted for compatibility. Dates cannot be in the future or in a closed period; amounts and applicable account/party balances are validated before processing.
 
-For `product_sale`, provide an optional `cost`; when omitted, the API estimates it using the business's historical COGS-to-sales ratio and rejects the sale if no usable history exists. For `loan_received`, provide `lender`, `lender_type` (`bank_mfi` or `family_informal`), and `term_months`; these classify the loan as short-term bank/MFI, other short-term, or long-term. For `equipment_purchase`, provide `asset_name` and `useful_life_years`. `other_income` and `other_cost` require a description. Pay-later transactions use `amount_paid` (zero for fully on credit) and require `party_name`.
+`goods_for_resale` records goods bought to resell as cost of goods sold when they are bought (Dr 5000 COGS, Cr cash/bank or 2000 accounts payable); no stock is tracked. A `product_sale` without a tracked `item_name` therefore needs no `cost`: when omitted, no COGS is posted with the sale. An explicit `cost` is still accepted and is taken from 1200 inventory, so it requires that much stock on the books. For `loan_received`, provide `lender`, `lender_type` (`bank_mfi` or `family_informal`), and `term_months`; these classify the loan as short-term bank/MFI, other short-term, or long-term. For `equipment_purchase`, provide `asset_name` and `useful_life_years`. `other_income` and `other_cost` require a description. Pay-later transactions use `amount_paid` (zero for fully on credit) and require `party_name`.
 
 `inventory_purchase`, `stock_materials`, and `inventory_sold` require `item_name` and `quantity`. For `inventory_sold`, omit `amount`; COGS is calculated from weighted-average cost.
 
@@ -101,19 +100,13 @@ The ledger uses the finance team's chart of accounts. Account balances and journ
 
 ## Month-end close
 - `POST /business/{business_id}/month-end/preview` — validate and preview a period's depreciation, accrued expenses, prepaid releases, physical stock counts, and the system-generated long-term loan reclassification. Preview makes no postings.
-- `POST /business/{business_id}/month-end/close` — confirm the same request and post one balanced month-end journal entry; each period can be closed only once and periods must be closed in chronological order.
+- `POST /business/{business_id}/month-end/close` — confirm the same request and post one balanced month-end journal entry, plus a reversal of any accrued expenses dated the 1st of the next month (so the real bill, recorded later, is not counted twice); each period can be closed only once and periods must be closed in chronological order.
 - `GET /business/{business_id}/month-end` — list close periods and their saved adjustment details.
 
 The request period is the first day of a month. Depreciation is straight-line over the useful life and includes the purchase month; skipped months are caught up in the next close. Stock differences are valued at weighted-average cost. Loan reclassification is generated at every close: for each long-term loan with a recorded term, the principal due in the next 12 months (straight-line instalments starting the month after the loan) moves from 2600 to 2400, and the amount is trued up at each later close. Opening long-term loans take their term from the opening position's `long_term_loans_term_months` (months left to repay from the opening date, required whenever `long_term_loans` is entered). Any loan still without a term is listed under `loan_reclassifications_skipped`; `PATCH /business/{business_id}/loans/{loan_id}` with `{"term_months": n}` records one (counted from the loan's start date, and only for a loan that has no term yet). Transactions cannot be backdated into a closed period.
 
 ## GET /business/{business_id}/balances
 Fetch current account balances and whether the accounting equation is balanced.
-
-## GET /business/{business_id}/inventory-items
-List named stock items with quantity and weighted-average cost.
-
-## POST /business/{business_id}/inventory-items
-Assign existing opening inventory value to a named item. Use inventory_purchase transactions for new purchases during trading.
 
 ## Spreadsheet imports
 
@@ -126,7 +119,7 @@ Preview does not save data. The user confirms the mapping and re-uploads the sam
 - `POST /business/{business_id}/imports/opening-position/preview` — multipart fields: `file`, optional `column_mapping`, optional `date_format`. Returns headers, suggested mapping, sample rows, and (when a mapping was supplied) the normalized opening position or validation errors.
 - `POST /business/{business_id}/imports/opening-position/confirm` — multipart fields: `file`, required `column_mapping`, optional `date_format`. Creates the opening position once, after validating the accounting equation and customer/supplier balance allocations.
 
-Opening sheets may repeat summary balance columns on each row while listing one customer, supplier, deposit, or inventory item per row. Map `customer_name` with `receivable_amount`, `deposit_customer_name` with `deposit_amount`, `supplier_name` with `payable_amount`, and/or `item_name` with `item_quantity` and `item_unit_cost`. If `inventory` is omitted, it is calculated from the named inventory items.
+Opening sheets may repeat summary balance columns on each row while listing one customer, supplier, or deposit per row. Map `customer_name` with `receivable_amount`, `deposit_customer_name` with `deposit_amount`, and `supplier_name` with `payable_amount`.
 
 ### Historical transactions
 
@@ -134,10 +127,6 @@ Opening sheets may repeat summary balance columns on each row while listing one 
 - `POST /business/{business_id}/imports/transactions/confirm` — multipart fields: `file`, required `column_mapping`, optional `date_format`. Posts all rows only when every row passes validation. If any row fails, the whole batch is rolled back and row-specific errors are returned.
 
 Transaction imports use the same transaction types, payment constraints, weighted-average inventory costing, party-level balance checks, and accounting-equation checks as individual transaction requests. For `inventory_sold`, map item and quantity and leave amount unmapped/blank so the system calculates COGS.
-
-### Inventory reconciliation
-
-- `POST /business/{business_id}/inventory-reconciliation` — JSON fields: `item_name`, `actual_quantity`, and `reason`. Compares a physical count with the stock register, records the difference as an auditable inventory adjustment, and updates the accounting balances.
 
 ---
 Full interactive docs available at /docs once the backend is running (Swagger UI, auto-generated by FastAPI).

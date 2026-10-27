@@ -132,3 +132,37 @@ def test_document_upload_rejects_file_over_limit(db_and_business):
         )
     assert error.value.status_code == 413
     assert list_business_documents(business, db) == []
+
+
+def test_business_profile_update_saves_tidied_details(db_and_business):
+    from pydantic import ValidationError
+
+    from app.api.business_routes import update_business_profile
+    from app.schemas.business import BusinessProfileUpdate
+
+    db, business = db_and_business
+    update = BusinessProfileUpdate(
+        business_name="  Sokha   Market ",
+        owner_name="Sokha",
+        contact="012 345 678",
+        business_type="Retail",
+        business_sub_type="  ",
+        location="Kampot",
+        registration_status="unregistered",
+        registration_number="ABC-1",
+        years_of_operation=4,
+        main_products_services="Rice, oil",
+    )
+    saved = update_business_profile(update, business, db)
+
+    db.refresh(business)
+    assert saved.business_name == business.business_name == "Sokha Market"
+    assert business.location == "Kampot"
+    assert business.years_of_operation == 4
+    assert business.business_sub_type is None
+    assert business.registration_status == "unregistered"
+    assert business.registration_number is None  # dropped when unregistered
+    assert business.currency == "USD"  # untouched: it has its own setting
+
+    with pytest.raises(ValidationError, match="business_name cannot be blank"):
+        BusinessProfileUpdate(**{**update.model_dump(), "business_name": "   "})

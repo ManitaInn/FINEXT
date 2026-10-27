@@ -8,14 +8,14 @@
 
 ## Purpose and scope
 
-This policy governs FINEXT bookkeeping, inventory, statements, rule-based financial-health analysis, and loan-readiness indicators.
+This policy governs FINEXT bookkeeping, statements, rule-based financial-health analysis, and loan-readiness indicators.
 
 - FINEXT provides recordkeeping and decision-support tools; it is not a bank, lender, accounting firm, or source of regulated financial advice.
 - Users remain responsible for the accuracy and lawful use of information they enter or import.
 
 ## Financial data and records
 
-Calculations and reports are derived from opening balances, transactions, and inventory records entered into the platform.
+Calculations and reports are derived from opening balances and transactions entered into the platform.
 
 - Imported data should be reviewed before confirmation. Validation checks can catch format and accounting issues but cannot verify that source records are true.
 - Statements and metrics should be traceable to ledger data and treated as estimates when records are incomplete, unverified, or out of date.

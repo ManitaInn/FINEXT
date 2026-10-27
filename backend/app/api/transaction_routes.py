@@ -3,7 +3,7 @@ from datetime import date
 from typing import Optional
 from uuid import UUID
 
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -21,12 +21,12 @@ from app.tables.transaction import PaymentMethod, Transaction, TransactionType
 from app.schemas.transaction import TransactionCreate, TransactionOut
 from app.services import inventory
 from app.services.accounting import (
+    current_portion_account,
     AccountingEquationError,
     apply_transaction,
     build_effects,
     check_equation,
     ensure_balances,
-    get_balances,
     rebuild_derived_state,
     resolve_paid,
     resolve_loan_account,
@@ -54,6 +54,7 @@ SUPPLIER_SETTLEMENT_SOURCES = {
     TransactionType.OTHER_COST.value,
     TransactionType.INVENTORY_PURCHASE.value,
     TransactionType.STOCK_MATERIALS.value,
+    TransactionType.GOODS_FOR_RESALE.value,
     TransactionType.FIXED_ASSET_PURCHASE.value,
     TransactionType.EQUIPMENT_PURCHASE.value,
 }
@@ -359,6 +360,7 @@ def create_transaction(
         principal = payload.amount - (payload.interest_amount or Decimal("0"))
         current_portion = loan.current_portion or Decimal("0")
         payload.current_portion_amount = min(principal, current_portion) if current_portion > 0 else None
+        payload.current_portion_account = current_portion_account(loan).value
 
     if payload.transaction_type == TransactionType.PRODUCT_SALE and payload.item_name:
         item = inventory.get_item(db, business_id, payload.item_name)
@@ -382,24 +384,9 @@ def create_transaction(
                 )
             payload.cost = inventory_cost
 
-    if payload.transaction_type == TransactionType.PRODUCT_SALE and payload.cost is None:
-        balances = get_balances(db, business_id)
-        historical_sales = balances[A.REVENUE.value] - balances[A.SALES_RETURNS.value]
-        historical_cogs = balances[A.COGS.value]
-        if historical_sales <= 0 or historical_cogs <= 0:
-            db.rollback()
-            raise HTTPException(
-                status_code=422,
-                detail={
-                    "errors": [
-                        "Enter a cost estimate for this sale; this business does not yet have "
-                        "enough sales and cost history to estimate it."
-                    ]
-                },
-            )
-        payload.cost = (payload.amount * historical_cogs / historical_sales).quantize(
-            Decimal("0.01"), rounding=ROUND_HALF_UP
-        )
+    # A sale without a tracked item carries no cost of its own: goods bought for resale are
+    # counted as cost of goods sold when they are bought, so estimating one here would count
+    # the same cost twice. An explicit cost is still accepted when opening stock is on hand.
 
     try:
         validate_transaction(db, business_id, payload)
@@ -627,7 +614,9 @@ def reverse_transaction(
 
         reversal = Transaction(
             business_id=business_id,
-            transaction_date=date.today(),
+            # Same date as the original: its month is still open (closed months can't be
+            # reversed), so the mistake disappears from that month instead of moving.
+            transaction_date=transaction.transaction_date,
             transaction_type=transaction.transaction_type,
             amount=transaction.amount,
             amount_paid=transaction.amount_paid,

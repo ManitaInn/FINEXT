@@ -3,7 +3,6 @@ import { ReceiptText, ShieldAlert, TrendingUp } from "lucide-react";
 interface WelcomePageProps {
   onSetUp: () => void;
   onLogin: () => void;
-  onViewPolicy: () => void;
 }
 
 const BENEFITS = [
@@ -12,13 +11,14 @@ const BENEFITS = [
   { icon: ShieldAlert, label: "Understand financial risks" },
 ];
 
-export default function WelcomePage({ onSetUp, onLogin, onViewPolicy }: WelcomePageProps) {
+export default function WelcomePage({ onSetUp, onLogin }: WelcomePageProps) {
   return (
     <main className="welcome-page">
 
       <div className="welcome-body">
         <section className="welcome-copy">
-          <span className="eyebrow">WELCOME TO FINEXT</span>
+          <img className="welcome-logo" src="/finext-logo.png" alt="FINEXT" />
+          <span className="eyebrow">WELCOME</span>
           <h1>Manage your business finances with less accounting complexity.</h1>
           <p className="welcome-lead">
             FINEXT helps small retail businesses record transactions, understand their financial
@@ -41,9 +41,6 @@ export default function WelcomePage({ onSetUp, onLogin, onViewPolicy }: WelcomeP
             Already have an account?{" "}
             <button type="button" className="link-button" onClick={onLogin}>Log in</button>
           </p>
-          <div className="welcome-resource-links">
-            <button type="button" className="link-button" onClick={onViewPolicy}>Platform policy</button>
-          </div>
         </section>
 
         <div className="welcome-art">

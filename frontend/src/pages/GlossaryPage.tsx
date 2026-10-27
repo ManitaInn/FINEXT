@@ -2,12 +2,12 @@ import { useMemo, useState } from "react";
 import { ArrowLeft, Search } from "lucide-react";
 
 import PageHeading from "../components/PageHeading";
+import { plainNameFor, usePlainLanguage } from "../lib/wording";
 
 type GlossaryCategory =
   | "Bookkeeping & accounts"
   | "Statements & profit"
-  | "Inventory"
-  | "Financial health & risk"
+  | "Financial Health & risk"
   | "Loan readiness";
 
 interface GlossaryEntry {
@@ -24,8 +24,7 @@ interface GlossaryPageProps {
 const CATEGORIES: GlossaryCategory[] = [
   "Bookkeeping & accounts",
   "Statements & profit",
-  "Inventory",
-  "Financial health & risk",
+  "Financial Health & risk",
   "Loan readiness",
 ];
 
@@ -46,7 +45,7 @@ const TERMS: GlossaryEntry[] = [
   { term: "Owner withdrawal", category: "Bookkeeping & accounts", definition: "Money or value the owner takes out for personal use. It reduces the owner's equity; it is not an operating expense." },
   { term: "Loan principal", category: "Bookkeeping & accounts", definition: "The amount borrowed that still needs to be repaid. A principal repayment reduces the loan balance; it is separate from interest." },
   { term: "Interest expense", category: "Bookkeeping & accounts", definition: "The cost charged for borrowing money. It is an expense, unlike repayment of loan principal." },
-  { term: "Operating expense", category: "Bookkeeping & accounts", definition: "A day-to-day cost of running the business, such as rent or utilities. Inventory cost is tracked separately as cost of goods sold." },
+  { term: "Operating expense", category: "Bookkeeping & accounts", definition: "A day-to-day cost of running the business, such as rent or utilities. Cost of goods sold is recorded separately." },
   { term: "Partial payment", category: "Bookkeeping & accounts", definition: "When only part of a sale, purchase, or expense is paid now. The unpaid remainder stays due from a customer or to a supplier." },
   { term: "Payment account", category: "Bookkeeping & accounts", definition: "Where money moves, such as cash, a bank account, or a mobile wallet." },
   { term: "Transfer", category: "Bookkeeping & accounts", definition: "Moving money between the business's own accounts. A transfer changes where cash is held, not the business's total income or expense." },
@@ -69,24 +68,18 @@ const TERMS: GlossaryEntry[] = [
   { term: "Net cash change", category: "Statements & profit", definition: "The combined net cash movement from operating, investing, and financing activities in the reported period." },
   { term: "Financial statement", category: "Statements & profit", definition: "A structured report of a business's financial activity or position. FINEXT provides an income statement, balance sheet, and cash flow statement." },
 
-  { term: "Inventory", category: "Inventory", definition: "Goods the business holds to sell. FINEXT tracks both the ledger's total inventory value and, when entered, named product quantities and costs." },
-  { term: "Unit cost", category: "Inventory", definition: "The cost assigned to one unit of a product." },
-  { term: "Average unit cost", category: "Inventory", definition: "The total recorded cost of a tracked item divided by the quantity on hand. FINEXT uses the weighted-average cost method as stock is purchased and sold." },
-  { term: "Weighted-average cost", category: "Inventory", definition: "A costing method that blends the cost of units currently in stock. New purchases update the average used to cost later sales." },
-  { term: "Stock reconciliation", category: "Inventory", definition: "Comparing the quantity on FINEXT's records with a physical count and recording an adjustment with a reason." },
-  { term: "Untracked inventory value", category: "Inventory", definition: "The portion of the inventory balance on the books that has not been assigned to named products in the stock register." },
 
-  { term: "Financial health", category: "Financial health & risk", definition: "A summary view of profitability, liquidity, debt, and cash flow. FINEXT labels it Healthy, Needs Attention, or At Risk based on its rules and indicators." },
-  { term: "Profitability", category: "Financial health & risk", definition: "The ability to earn more from sales than the costs and expenses recorded for the same business activity." },
-  { term: "Liquidity", category: "Financial health & risk", definition: "The ability to meet near-term obligations using cash and other short-term resources." },
-  { term: "Working capital", category: "Financial health & risk", definition: "Current assets minus current liabilities. Positive working capital means the listed short-term resources exceed the listed obligations." },
-  { term: "Current ratio", category: "Financial health & risk", definition: "Current assets divided by current liabilities. A ratio of 1.0 means the amounts are equal; below 1.0 means current liabilities are larger. FINEXT's inputs include all recorded loans." },
-  { term: "Debt-to-equity ratio", category: "Financial health & risk", definition: "A comparison of amounts owed with owner's equity. FINEXT divides total liabilities, including payables and loans, by equity; it does not use loan balances alone." },
-  { term: "Debt-to-assets ratio", category: "Financial health & risk", definition: "The share of assets matched by liabilities. FINEXT divides total liabilities by total assets." },
-  { term: "Risk signal", category: "Financial health & risk", definition: "A notice that a metric has crossed a threshold set in FINEXT's rules. It highlights something to review; it is not a diagnosis or lending decision." },
-  { term: "Threshold", category: "Financial health & risk", definition: "A comparison point used by a rule. FINEXT can flag a current ratio below 1.0 because current liabilities then exceed current assets; if current liabilities are zero, the ratio is shown as not applicable." },
-  { term: "Severity", category: "Financial health & risk", definition: "A low, medium, or high label showing how strongly a risk rule was triggered. It describes the signal, not the certainty of an outcome." },
-  { term: "Health status", category: "Financial health & risk", definition: "FINEXT's overall rule-based label: Healthy, Needs Attention, or At Risk. It is based on available records and does not guarantee future performance." },
+  { term: "Financial Health", category: "Financial Health & risk", definition: "A summary view of profitability, liquidity, debt, and cash flow. FINEXT labels it Healthy, Needs Attention, or At Risk based on its rules and indicators." },
+  { term: "Profitability", category: "Financial Health & risk", definition: "The ability to earn more from sales than the costs and expenses recorded for the same business activity." },
+  { term: "Liquidity", category: "Financial Health & risk", definition: "The ability to meet near-term obligations using cash and other short-term resources." },
+  { term: "Working capital", category: "Financial Health & risk", definition: "Current assets minus current liabilities. Positive working capital means the listed short-term resources exceed the listed obligations." },
+  { term: "Current ratio", category: "Financial Health & risk", definition: "Current assets divided by current liabilities. A ratio of 1.0 means the amounts are equal; below 1.0 means current liabilities are larger. FINEXT's inputs include all recorded loans." },
+  { term: "Debt-to-equity ratio", category: "Financial Health & risk", definition: "A comparison of amounts owed with owner's equity. FINEXT divides total liabilities, including payables and loans, by equity; it does not use loan balances alone." },
+  { term: "Debt-to-assets ratio", category: "Financial Health & risk", definition: "The share of assets matched by liabilities. FINEXT divides total liabilities by total assets." },
+  { term: "Risk signal", category: "Financial Health & risk", definition: "A notice that a metric has crossed a threshold set in FINEXT's rules. It highlights something to review; it is not a diagnosis or lending decision." },
+  { term: "Threshold", category: "Financial Health & risk", definition: "A comparison point used by a rule. FINEXT can flag a current ratio below 1.0 because current liabilities then exceed current assets; if current liabilities are zero, the ratio is shown as not applicable." },
+  { term: "Severity", category: "Financial Health & risk", definition: "A low, medium, or high label showing how strongly a risk rule was triggered. It describes the signal, not the certainty of an outcome." },
+  { term: "Health status", category: "Financial Health & risk", definition: "FINEXT's overall rule-based label: Healthy, Needs Attention, or At Risk. It is based on available records and does not guarantee future performance." },
 
   { term: "Loan readiness", category: "Loan readiness", definition: "An indicative profile based on FINEXT's financial rules. It is not a credit decision, loan offer, guarantee, or promise of approval." },
   { term: "Readiness score", category: "Loan readiness", definition: "A 0–100 rule-based score that subtracts points when selected financial thresholds are missed. It is a product indicator, not a lender's credit score." },
@@ -100,6 +93,7 @@ const TERMS: GlossaryEntry[] = [
 const ALL_CATEGORIES = "All categories";
 
 export default function GlossaryPage({ onBack, backLabel = "Back to overview" }: GlossaryPageProps) {
+  const plainLanguage = usePlainLanguage();
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<GlossaryCategory | typeof ALL_CATEGORIES>(ALL_CATEGORIES);
 
@@ -107,7 +101,7 @@ export default function GlossaryPage({ onBack, backLabel = "Back to overview" }:
     const normalizedQuery = query.trim().toLowerCase();
     return TERMS.filter((entry) => {
       const matchesCategory = category === ALL_CATEGORIES || entry.category === category;
-      const matchesQuery = !normalizedQuery || `${entry.term} ${entry.definition} ${entry.category}`.toLowerCase().includes(normalizedQuery);
+      const matchesQuery = !normalizedQuery || `${entry.term} ${plainNameFor(entry.term) ?? ""} ${entry.definition} ${entry.category}`.toLowerCase().includes(normalizedQuery);
       return matchesCategory && matchesQuery;
     });
   }, [category, query]);
@@ -147,7 +141,10 @@ export default function GlossaryPage({ onBack, backLabel = "Back to overview" }:
             <div className="glossary-entry-list">
               {entries.map((entry) => (
                 <article className="glossary-entry" key={entry.term}>
-                  <h3>{entry.term}</h3>
+                  <h3>
+                    {entry.term}
+                    {plainLanguage && plainNameFor(entry.term) ? <span className="glossary-plain-tag">{plainNameFor(entry.term)}</span> : null}
+                  </h3>
                   <p>{entry.definition}</p>
                 </article>
               ))}

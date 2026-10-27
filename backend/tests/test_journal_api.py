@@ -576,3 +576,116 @@ def test_customer_deposit_application_and_sales_return_post_correct_accounts():
         db.close()
         Base.metadata.drop_all(bind=engine)
         engine.dispose()
+
+
+def test_month_end_accruals_reverse_on_the_first_of_next_month():
+    from app.services.financial_statements import build_template_statements
+
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(bind=engine)
+    db = sessionmaker(bind=engine, autoflush=False, autocommit=False)()
+    business = Business(
+        business_name="Accrual shop",
+        owner_name="Owner",
+        contact="accrual@example.com",
+        business_type="retail",
+        location="Test",
+        registration_status="unregistered",
+        years_of_operation=1,
+    )
+    db.add(business)
+    db.flush()
+    try:
+        save_opening_position(
+            db, business.id,
+            OpeningPositionCreate(entry_method="start_fresh", as_of_date=date(2026, 7, 1), cash="500"),
+        )
+        db.commit()
+        close_month(
+            business.id,
+            MonthEndCloseRequest(
+                period=date(2026, 8, 1),
+                accruals=[{"account": "utilities_expense", "amount": "50", "description": "August power"}],
+            ),
+            db,
+            business,
+        )
+        # The real August bill arrives and is paid in September.
+        create_transaction(
+            business.id,
+            TransactionCreate(
+                transaction_date=date(2026, 9, 5),
+                transaction_type="utilities",
+                amount="50.00",
+                payment_method="cash",
+            ),
+            db,
+            business,
+        )
+
+        balances = {row.account: row.balance for row in db.query(AccountBalance).filter_by(business_id=business.id)}
+        assert balances["accrued_expenses"] == Decimal("0")
+        assert balances["utilities_expense"] == Decimal("50.00")  # counted once, not twice
+
+        august = build_template_statements(
+            db, business.id, date(2026, 8, 1), date(2026, 8, 31), date(2026, 7, 1), date(2026, 7, 31)
+        )
+        september = build_template_statements(
+            db, business.id, date(2026, 9, 1), date(2026, 9, 30), date(2026, 8, 1), date(2026, 8, 31)
+        )
+        assert august["income_statement"]["current"]["utilities_expense"] == Decimal("50.00")
+        assert august["balance_sheet"]["current"]["accrued_expenses_and_taxes_payable"] == Decimal("50.00")
+        assert september["income_statement"]["current"]["utilities_expense"] == Decimal("0")
+        assert september["balance_sheet"]["current"]["accrued_expenses_and_taxes_payable"] == Decimal("0")
+
+        from app.api.month_end_routes import list_month_end_closes
+
+        (closed,) = list_month_end_closes(business.id, db, business)
+        posted = {line["account_name"]: (line["debit"], line["credit"]) for line in closed["journal_lines"]}
+        assert posted["utilities_expense"] == (Decimal("50.00"), Decimal("0"))
+        assert posted["accrued_expenses"] == (Decimal("0"), Decimal("50.00"))
+        assert closed["details"]["depreciation"] == []
+    finally:
+        db.close()
+        Base.metadata.drop_all(bind=engine)
+        engine.dispose()
+
+
+def test_reversal_is_dated_with_the_original_so_the_mistake_leaves_its_month():
+    from app.services.financial_statements import build_template_statements
+
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(bind=engine)
+    db = sessionmaker(bind=engine, autoflush=False, autocommit=False)()
+    business = Business(
+        business_name="Reversal shop",
+        owner_name="Owner",
+        contact="reversal@example.com",
+        business_type="retail",
+        location="Test",
+        registration_status="unregistered",
+        years_of_operation=1,
+    )
+    db.add(business)
+    db.flush()
+    try:
+        save_opening_position(
+            db, business.id,
+            OpeningPositionCreate(entry_method="start_fresh", as_of_date=date(2026, 6, 30), cash="500"),
+        )
+        db.commit()
+        mistake = create_transaction(
+            business.id,
+            TransactionCreate(transaction_date=date(2026, 7, 16), transaction_type="marketing", amount="50.00", payment_method="cash"),
+            db,
+            business,
+        )
+        reversal = reverse_transaction(business.id, mistake.id, db, business)
+
+        assert reversal.transaction_date == date(2026, 7, 16)
+        july = build_template_statements(db, business.id, date(2026, 7, 1), date(2026, 7, 31), date(2026, 6, 1), date(2026, 6, 30))
+        assert july["income_statement"]["current"]["marketing_expense"] == Decimal("0")
+    finally:
+        db.close()
+        Base.metadata.drop_all(bind=engine)
+        engine.dispose()

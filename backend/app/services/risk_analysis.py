@@ -216,8 +216,10 @@ def build_financial_metrics(db, business_id) -> dict[str, Decimal | None]:
     }
 
 
-def build_loan_readiness_profile(db, business_id, ratio_framework=None) -> dict:
-    metrics = build_financial_metrics(db, business_id)
+def build_loan_readiness_profile(
+    db, business_id, ratio_framework=None, metrics=None, monthly_history=None
+) -> dict:
+    metrics = metrics or build_financial_metrics(db, business_id)
     ratio_framework = ratio_framework or build_ratio_framework(db, business_id)
     score = 100
     key_factors = []
@@ -248,7 +250,7 @@ def build_loan_readiness_profile(db, business_id, ratio_framework=None) -> dict:
         readiness_level = "Low"
         summary = "The recorded financial indicators suggest several areas to strengthen. This profile is not a lending decision."
 
-    history = get_monthly_history(db, business_id)
+    history = monthly_history if monthly_history is not None else get_monthly_history(db, business_id)
     recent_months = history[-6:]
     monthly_cash_generation = None
     if len(recent_months) >= 3:
@@ -284,10 +286,14 @@ def build_loan_readiness_profile(db, business_id, ratio_framework=None) -> dict:
 def build_risk_analysis(db, business_id) -> dict:
     metrics = build_financial_metrics(db, business_id)
     ratio_framework = build_ratio_framework(db, business_id)
-    loan_readiness = build_loan_readiness_profile(
-        db, business_id, ratio_framework
-    )
     monthly_history = get_monthly_history(db, business_id)
+    loan_readiness = build_loan_readiness_profile(
+        db,
+        business_id,
+        ratio_framework,
+        metrics=metrics,
+        monthly_history=monthly_history,
+    )
     signals = list(ratio_framework["signals"])
 
     if metrics["operating_cash_flow"] < ZERO:
@@ -373,6 +379,7 @@ def build_risk_analysis(db, business_id) -> dict:
 
     return {
         "metrics": metrics,
+        "monthly_history": monthly_history[-12:],
         "ratio_framework": ratio_framework,
         "signals": signals,
         "overall_health": overall_health,
