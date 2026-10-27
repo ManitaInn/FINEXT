@@ -15,7 +15,6 @@ from app.tables.account_balance import AccountName
 from app.tables.opening_position import OpeningPosition
 from app.tables.party_balance import PartyBalance
 from app.tables.loan import LoanRecord
-from app.services import inventory
 from app.services.accounting import ensure_balances
 from app.services.journal import record_journal_entry
 from app.schemas.business import (
@@ -26,6 +25,8 @@ from app.schemas.business import (
     OpeningPositionOut,
     PartyOpeningBalance,
     BusinessFinancialSettingsUpdate,
+    BusinessProfileUpdate,
+    OpeningEquipmentLife,
 )
 
 router = APIRouter(prefix="/business", tags=["business"])
@@ -249,6 +250,36 @@ def get_business(business: Business = Depends(require_business_access)):
     return business
 
 
+@router.patch("/{business_id}", response_model=BusinessOut)
+def update_business_profile(
+    payload: BusinessProfileUpdate,
+    business: Business = Depends(require_business_access),
+    db: Session = Depends(get_db),
+):
+    for field, value in payload.model_dump().items():
+        setattr(business, field, value)
+    db.commit()
+    db.refresh(business)
+    return business
+
+
+@router.patch("/{business_id}/opening-equipment")
+def set_opening_equipment_life(
+    payload: OpeningEquipmentLife,
+    business: Business = Depends(require_business_access),
+    db: Session = Depends(get_db),
+):
+    """Record how long the starting equipment will last, so month-end can depreciate it."""
+    position = db.query(OpeningPosition).filter(OpeningPosition.business_id == business.id).first()
+    if position is None or not position.fixed_assets:
+        raise HTTPException(status_code=404, detail="There is no starting equipment to set a lifespan for.")
+    if position.opening_equipment_months_depreciated:
+        raise HTTPException(status_code=409, detail="Depreciation has already been posted for the starting equipment.")
+    position.fixed_assets_useful_life_years = payload.useful_life_years
+    db.commit()
+    return {"useful_life_years": position.fixed_assets_useful_life_years}
+
+
 @router.patch("/{business_id}/financial-settings", response_model=BusinessOut)
 def update_business_financial_settings(
     payload: BusinessFinancialSettingsUpdate,
@@ -292,7 +323,7 @@ def save_opening_position(
         include={"customer_receivables", "customer_deposit_balances", "supplier_payables"}
     )
     position_values = payload.model_dump(
-        exclude=set(allocations) | {"opening_inventory_items"}
+        exclude=set(allocations)
     )
     if position_values["owners_equity"] is None:
         assets = sum(
@@ -329,8 +360,29 @@ def save_opening_position(
             ),
             Decimal("0"),
         )
+        period_income = (
+            (position_values["revenue"] or Decimal("0"))
+            + (position_values["other_income"] or Decimal("0"))
+            - sum(
+                (
+                    position_values[field] or Decimal("0")
+                    for field in (
+                        "cost_of_goods_sold", "wages_expense", "rent_expense",
+                        "utilities_expense", "marketing_expense", "transport_expense",
+                        "depreciation_expense", "other_operating_expenses",
+                        "interest_expense", "income_tax_expense",
+                    )
+                ),
+                Decimal("0"),
+            )
+            # Drawings reduce equity, so they come off the profit kept in the business.
+            - (position_values["owner_drawings"] or Decimal("0"))
+        )
         position_values["owners_equity"] = (
-            assets - liabilities - (position_values["retained_earnings"] or Decimal("0"))
+            assets
+            - liabilities
+            - (position_values["retained_earnings"] or Decimal("0"))
+            - period_income
         )
     position = OpeningPosition(
         business_id=business_id,
@@ -373,14 +425,6 @@ def save_opening_position(
                     balance=allocation["amount"],
                 )
             )
-    for item in payload.opening_inventory_items:
-        inventory.receive_stock(
-            db,
-            business_id,
-            item.item_name,
-            item.quantity,
-            (item.quantity * item.unit_cost).quantize(Decimal("0.01")),
-        )
     db.flush()
     opening_balances = ensure_balances(db, business_id)
     opening_effects = [

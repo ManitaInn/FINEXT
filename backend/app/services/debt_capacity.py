@@ -10,7 +10,7 @@ plus one solvency test: debts larger than assets (equity at or below zero).
 Over-indebted = any test in its act zone; approaching = any test in its watch zone.
 Borrowing capacity is the extra debt and extra monthly payment that keep every
 test out of its watch zone ("maximum") or at its benchmark ("comfortable").
-Debt is loans received (lease obligations are not counted), as in the ratio sheet.
+Debt is loans received plus lease obligations, as in the ratio sheet.
 """
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal

@@ -193,7 +193,7 @@ def test_negative_cash_flow_severity_scales_with_revenue(
     )
     monkeypatch.setattr(
         "app.services.risk_analysis.build_loan_readiness_profile",
-        lambda db, business_id, ratio_framework=None: {},
+        lambda db, business_id, ratio_framework=None, **_: {},
     )
     monkeypatch.setattr(
         "app.services.risk_analysis.get_monthly_history",

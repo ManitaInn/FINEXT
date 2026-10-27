@@ -23,6 +23,8 @@ class TransactionType(str, enum.Enum):
     FEES_LICENCES = "fees_licences"
     OTHER_COST = "other_cost"
     STOCK_MATERIALS = "stock_materials"
+    # Goods bought to resell, counted as cost of goods sold when bought (no stock tracking).
+    GOODS_FOR_RESALE = "goods_for_resale"
     EQUIPMENT_PURCHASE = "equipment_purchase"
     INCOME_TAX = "income_tax"
     OWNER_DRAWINGS = "owner_drawings"
@@ -61,6 +63,7 @@ PARTIAL_PAYMENT_TYPES = {
     TransactionType.REPAIRS,
     TransactionType.OTHER_COST,
     TransactionType.STOCK_MATERIALS,
+    TransactionType.GOODS_FOR_RESALE,
     TransactionType.EQUIPMENT_PURCHASE,
     TransactionType.SALE,
     TransactionType.OPERATING_EXPENSE,
@@ -84,6 +87,7 @@ EXPENSE_TRANSACTION_ACCOUNTS = {
     TransactionType.REPAIRS: "repairs_expense",
     TransactionType.FEES_LICENCES: "licences_expense",
     TransactionType.OTHER_COST: "other_expense",
+    TransactionType.GOODS_FOR_RESALE: "cogs",
 }
 
 

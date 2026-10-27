@@ -44,7 +44,7 @@ PROFIT_ACCOUNTS_POSITIVE = (A.REVENUE, A.OTHER_INCOME)
 CUSTOMER_CREDIT_TYPES = {"sale", "product_sale"}
 SUPPLIER_CREDIT_TYPES = {
     "operating_expense", "rent", "wages", "utilities", "transport", "marketing", "repairs",
-    "fees_licences", "other_cost", "inventory_purchase", "stock_materials",
+    "fees_licences", "other_cost", "goods_for_resale", "inventory_purchase", "stock_materials",
     "fixed_asset_purchase", "equipment_purchase",
 }
 DSCR_YELLOW = Decimal("1.25")

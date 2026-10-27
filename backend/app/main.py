@@ -1,5 +1,6 @@
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy.exc import OperationalError
 
@@ -9,7 +10,6 @@ from app.api import (
     business_routes,
     financial_statements_routes,
     import_routes,
-    inventory_routes,
     month_end_routes,
     policy_routes,
     risk_analysis_routes,
@@ -27,6 +27,8 @@ sync.start_sync()
 app = FastAPI(title="Financial Record & Risk Assessment Platform")
 
 app.add_middleware(sync.SyncMiddleware)
+# Dashboard and statement responses are large JSON; compressing them cuts download time.
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],  # tighten this before deploying
@@ -49,7 +51,6 @@ app.include_router(financial_statements_routes.router)
 app.include_router(risk_analysis_routes.router)
 app.include_router(import_routes.router)
 app.include_router(transaction_routes.router)
-app.include_router(inventory_routes.router)
 app.include_router(month_end_routes.router)
 app.include_router(policy_routes.router)
 app.include_router(sync_routes.router)

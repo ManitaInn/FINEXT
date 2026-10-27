@@ -33,6 +33,7 @@ from app.tables.transaction import (
     TransactionType as T,
 )
 from app.services import inventory
+from app.services.request_cache import get_cached
 from app.services import party_ledger
 
 ZERO = Decimal("0")
@@ -63,6 +64,19 @@ OPENING_FIELD_MAP = {
     A.ACCRUED_EXPENSES: "accrued_expenses",
     A.TAXES_PAYABLE: "taxes_payable",
     A.RETAINED_EARNINGS: "retained_earnings",
+    A.OWNER_WITHDRAWAL: "owner_drawings",
+    A.REVENUE: "revenue",
+    A.OTHER_INCOME: "other_income",
+    A.COGS: "cost_of_goods_sold",
+    A.WAGES_EXPENSE: "wages_expense",
+    A.RENT_EXPENSE: "rent_expense",
+    A.UTILITIES_EXPENSE: "utilities_expense",
+    A.MARKETING_EXPENSE: "marketing_expense",
+    A.TRANSPORT_EXPENSE: "transport_expense",
+    A.DEPRECIATION_EXPENSE: "depreciation_expense",
+    A.OPERATING_EXPENSE: "other_operating_expenses",
+    A.INTEREST_EXPENSE: "interest_expense",
+    A.INCOME_TAX_EXPENSE: "income_tax_expense",
 }
 
 
@@ -78,6 +92,11 @@ def resolve_loan_account(lender_type, term_months):
     if term_months <= 12:
         return A.SHORT_TERM_BORROWINGS
     return A.LONG_TERM_LOANS
+
+
+def current_portion_account(loan) -> A:
+    """Where the part of a long-term loan due within 12 months is shown."""
+    return A.SHORT_TERM_BORROWINGS if getattr(loan, "lender_type", None) == "family_informal" else A.SHORT_TERM_BANK_LOANS
 
 
 def resolve_paid(data):
@@ -147,11 +166,12 @@ def build_effects(data, cogs: Decimal | None = None) -> list[tuple[A, Decimal]]:
         loan_account = getattr(data, "loan_account", None) or A.LOANS
         if isinstance(loan_account, str):
             loan_account = A(loan_account)
-        # Principal of a long-term loan is paid from its current portion (2400) first.
+        # Principal of a long-term loan is paid from its current portion (2400 or 2500) first.
         from_current = getattr(data, "current_portion_amount", None) or ZERO
+        current_account = A(getattr(data, "current_portion_account", None) or A.SHORT_TERM_BANK_LOANS)
         fx = [
             (pay, -amt),
-            (A.SHORT_TERM_BANK_LOANS, -from_current),
+            (current_account, -from_current),
             (loan_account, -(principal - from_current)),
             (A.INTEREST_EXPENSE, interest),
         ]
@@ -180,6 +200,10 @@ def build_effects(data, cogs: Decimal | None = None) -> list[tuple[A, Decimal]]:
 
 def ensure_balances(db: Session, business_id: UUID) -> dict[str, AccountBalance]:
     """Return the business's balance rows, creating them from the opening position if needed."""
+    return get_cached(db, ("balances", business_id), lambda: _load_balances(db, business_id))
+
+
+def _load_balances(db: Session, business_id: UUID) -> dict[str, AccountBalance]:
     rows = {
         r.account: r
         for r in db.query(AccountBalance).filter(AccountBalance.business_id == business_id).all()
@@ -209,27 +233,10 @@ def ensure_balances(db: Session, business_id: UUID) -> dict[str, AccountBalance]
         db.flush()
         return rows
 
-    values = {a.value: ZERO for a in A}
     position = (
         db.query(OpeningPosition).filter(OpeningPosition.business_id == business_id).first()
     )
-    if position is not None:
-        for account, field in OPENING_FIELD_MAP.items():
-            values[account.value] = Decimal(str(getattr(position, field, 0) or 0))
-
-    # Opening owner's capital is derived so the accounting equation holds from day one.
-    assets = sum(
-        -values[a.value] if a == A.ACCUMULATED_DEPRECIATION else values[a.value]
-        for a in ASSET_ACCOUNTS
-    )
-    liabilities = sum(values[a.value] for a in LIABILITY_ACCOUNTS)
-    values[A.OWNER_CAPITAL.value] = (
-        Decimal(str(getattr(position, "owners_equity", None)))
-        if position is not None and getattr(position, "owners_equity", None) is not None
-        else assets
-        - liabilities
-        - values[A.RETAINED_EARNINGS.value]
-    )
+    values = _opening_account_values(position)
 
     for name, balance in values.items():
         row = AccountBalance(business_id=business_id, account=name, balance=balance)
@@ -418,6 +425,10 @@ def _opening_account_values(position) -> dict[str, Decimal]:
             - sum(values[account.value] for account in LIABILITY_ACCOUNTS)
             - values[A.RETAINED_EARNINGS.value]
         )
+        # Stock on hand at the start is counted as cost of goods on the first day, the same way
+        # goods bought for resale are counted when bought, so it is never left on the books unused.
+        values[A.COGS.value] += values[A.INVENTORY.value]
+        values[A.INVENTORY.value] = ZERO
     return values
 
 
@@ -533,14 +544,24 @@ def rebuild_derived_state(db: Session, business_id: UUID, all_transactions, rema
         (close_date(close), 1, close.id, "close", close)
         for close in closes
     ]
+    loans_by_id = {loan.id: loan for loan in db.query(LoanRecord).filter(LoanRecord.business_id == business_id).all()}
     for _, _, _, event_type, record in sorted(active_events):
         if event_type == "transaction":
-            apply_transaction(db, business_id, _transaction_data(record))
+            data = _transaction_data(record)
+            if data.transaction_type == T.LOAN_REPAYMENT and data.loan_id in loans_by_id:
+                data.current_portion_account = current_portion_account(loans_by_id[data.loan_id]).value
+            apply_transaction(db, business_id, data)
             continue
-        if record.journal_entry_id is not None:
-            journal = db.query(JournalEntry).filter(
-                JournalEntry.id == record.journal_entry_id
-            ).one()
+        close_journal_ids = [
+            journal_id
+            for journal_id in (
+                record.journal_entry_id,
+                (record.details or {}).get("accrual_reversal_journal_entry_id"),
+            )
+            if journal_id is not None
+        ]
+        for journal_id in close_journal_ids:
+            journal = db.query(JournalEntry).filter(JournalEntry.id == journal_id).one()
             for line in journal.lines:
                 account = A(line.account_name)
                 debit = Decimal(line.debit)

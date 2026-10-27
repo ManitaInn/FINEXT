@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import { Download, FileText, RefreshCw, Save } from "lucide-react";
+import { Check, Download, FileText, RefreshCw } from "lucide-react";
 import type { jsPDF } from "jspdf";
 
-import { api, type ComparativeCashFlowCategory, type ComparativeStatementValues, type UUID } from "../lib/api";
+import { api, clearGetCache, type ComparativeCashFlowCategory, type ComparativeStatementValues, type DecimalValue, type UUID } from "../lib/api";
 import { describeError } from "../lib/errors";
+import { takeJumpMonth } from "../lib/businessOptions";
+import { Term } from "../lib/wording";
 import LoadingState from "../components/LoadingState";
 import Notice from "../components/Notice";
 import PageHeading from "../components/PageHeading";
@@ -36,6 +38,40 @@ function subtractDays(date: Date, days: number): Date {
   return result;
 }
 
+function formatStatementDate(value: string): string {
+  return asUtcDate(value).toLocaleDateString("en-GB", {
+    day: "2-digit",
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  }).toUpperCase();
+}
+
+function statementTitle(statementType: StatementKey): string {
+  if (statementType === "income") return "Statement of Comprehensive Income";
+  if (statementType === "balance") return "Statement of Financial Position";
+  return "Statement of Cash Flows";
+}
+
+function statementPeriodHeading(statementType: StatementKey, type: PeriodType, endDate: string): string {
+  if (statementType === "balance") return `AS AT ${formatStatementDate(endDate)}`;
+  const period = type === "year" ? "THE YEAR" : type === "quarter" ? "THE THREE MONTHS" : "THE MONTH";
+  return `FOR ${period} ENDED ${formatStatementDate(endDate)}`;
+}
+
+/** "October 2026" for one month, "Jul – Sep 2026" or "Jan – Dec 2026" for longer periods. */
+function periodRange(start: string, end: string): string {
+  const from = asUtcDate(start);
+  const to = asUtcDate(end);
+  const month = (date: Date, style: "short" | "long") => date.toLocaleDateString(undefined, { month: style, timeZone: "UTC" });
+  if (from.getUTCFullYear() === to.getUTCFullYear() && from.getUTCMonth() === to.getUTCMonth()) {
+    return `${month(from, "long")} ${from.getUTCFullYear()}`;
+  }
+  return from.getUTCFullYear() === to.getUTCFullYear()
+    ? `${month(from, "short")} – ${month(to, "short")} ${to.getUTCFullYear()}`
+    : `${month(from, "short")} ${from.getUTCFullYear()} – ${month(to, "short")} ${to.getUTCFullYear()}`;
+}
+
 function statementPeriods(periodType: PeriodType, selectedDate: string) {
   if (!selectedDate) return null;
   const selected = asUtcDate(selectedDate);
@@ -64,13 +100,42 @@ function money(value: string | number | null | undefined, currency: string): str
   })}`;
 }
 
-function rows(values: ComparativeStatementValues, definitions: StatementRow[], currency: string) {
-  return definitions.map(([label, key]) => (
-    <div className="statement-row" key={key}>
-      <span>{label}</span>
-      <strong>{money(values[key], currency)}</strong>
+// Lines that sum the rows above them, and the bottom lines a reader is looking for.
+const SUBTOTAL_KEYS = new Set([
+  "revenue", "gross_profit", "operating_expenses", "operating_profit", "profit_before_tax",
+  "total_current_assets", "total_non_current_assets", "total_current_liabilities", "total_non_current_liabilities",
+  "net",
+]);
+const TOTAL_KEYS = new Set(["net_income", "assets_total", "liabilities_total", "equity_total", "liabilities_and_equity_total"]);
+// Section headings shown before the row with this key.
+const SECTION_BEFORE: Record<string, string> = {
+  sales_revenue: "Sales",
+  wages_expense: "Operating expenses",
+  other_income: "Other items",
+  cash_and_bank_balances: "Assets",
+  accounts_payable: "Liabilities",
+  owners_capital: "Equity",
+};
+// Shown in the summary checks instead (the footnote), not as a statement line.
+const HIDDEN_KEYS = new Set(["balance_check"]);
+
+function statementRow(label: string, key: string, value: DecimalValue | null | undefined, currency: string) {
+  const numeric = Number(value ?? 0);
+  const kind = TOTAL_KEYS.has(key) ? " statement-row-total" : SUBTOTAL_KEYS.has(key) ? " statement-row-subtotal" : "";
+  const tone = numeric === 0 ? " statement-row-zero" : numeric < 0 ? " statement-row-negative" : "";
+  return (
+    <div className={`statement-row${kind}${tone}`} key={key}>
+      <span><Term>{label}</Term></span>
+      <strong>{money(value, currency)}</strong>
     </div>
-  ));
+  );
+}
+
+function rows(values: ComparativeStatementValues, definitions: StatementRow[], currency: string) {
+  return definitions.filter(([, key]) => !HIDDEN_KEYS.has(key)).flatMap(([label, key]) => [
+    ...(SECTION_BEFORE[key] ? [<h4 className="statement-group" key={`group-${key}`}><Term>{SECTION_BEFORE[key]}</Term></h4>] : []),
+    statementRow(label, key, values[key], currency),
+  ]);
 }
 
 const incomeRows: StatementRow[] = [
@@ -133,8 +198,15 @@ function lastTableEndY(pdf: jsPDF): number {
 }
 
 export default function StatementsPage({ businessId }: StatementsPageProps) {
-  const [periodType, setPeriodType] = useState<PeriodType>("year");
-  const [selectedDate, setSelectedDate] = useState(todayDateString);
+  // A month handed over from another page (e.g. a closed month) opens as a monthly statement.
+  const [jumpMonth] = useState(takeJumpMonth);
+  const [periodType, setPeriodType] = useState<PeriodType>(jumpMonth ? "month" : "year");
+  const [selectedDate, setSelectedDate] = useState(() => (jumpMonth ? `${jumpMonth}-01` : todayDateString()));
+  // The fields are a draft; the statements only change when the period is applied.
+  const [draftType, setDraftType] = useState<PeriodType>(periodType);
+  const [draftDate, setDraftDate] = useState(selectedDate);
+  const draftPeriods = useMemo(() => statementPeriods(draftType, draftDate), [draftType, draftDate]);
+  const draftPending = draftType !== periodType || draftDate !== selectedDate;
   const periods = useMemo(
     () => statementPeriods(periodType, selectedDate),
     [periodType, selectedDate],
@@ -142,10 +214,8 @@ export default function StatementsPage({ businessId }: StatementsPageProps) {
   const [data, setData] = useState<Awaited<ReturnType<typeof api.getFinancialStatements>> | null>(null);
   const [currency, setCurrency] = useState("USD");
   const [loading, setLoading] = useState(true);
-  const [savingCurrency, setSavingCurrency] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [reportScope, setReportScope] = useState<ReportScope>("income");
   const [refreshKey, setRefreshKey] = useState(0);
 
@@ -174,27 +244,6 @@ export default function StatementsPage({ businessId }: StatementsPageProps) {
     };
   }, [businessId, periods, refreshKey]);
 
-  const saveCurrency = async () => {
-    const normalized = currency.trim().toUpperCase();
-    if (!/^[A-Z]{3}$/.test(normalized)) {
-      setError("Enter a three-letter currency code, such as USD.");
-      return;
-    }
-    setSavingCurrency(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const business = await api.updateBusinessFinancialSettings(businessId, { currency: normalized });
-      setCurrency(business.currency);
-      setNotice("Business currency saved.");
-      setRefreshKey((value) => value + 1);
-    } catch (cause: unknown) {
-      setError(describeError(cause));
-    } finally {
-      setSavingCurrency(false);
-    }
-  };
-
   const downloadPdf = async () => {
     if (!data) return;
     setExportingPdf(true);
@@ -211,36 +260,28 @@ export default function StatementsPage({ businessId }: StatementsPageProps) {
 
       statementTypes.forEach((statementType, index) => {
         if (index > 0) pdf.addPage();
-        const title = statementType === "income"
-          ? "Income Statement"
-          : statementType === "balance"
-            ? "Balance Sheet"
-            : "Cash Flow Statement";
+        const title = statementTitle(statementType).toUpperCase();
+        const headingPeriod = statementPeriodHeading(statementType, periodType, data.periods.current_end);
         const currentLabel = `${data.periods.current_start} to ${data.periods.current_end}`;
         const priorLabel = `${data.periods.prior_start} to ${data.periods.prior_end}`;
 
-        pdf.setTextColor(23, 43, 77);
+        pdf.setTextColor(17, 17, 17);
         pdf.setFont("helvetica", "bold");
-        pdf.setFontSize(15);
-        pdf.text(data.business.business_name, margin, 17, { maxWidth: pageWidth - margin * 2 });
+        pdf.setFontSize(14);
+        pdf.text(data.business.business_name.toUpperCase(), margin, 17, { maxWidth: pageWidth - margin * 2 });
         pdf.setFontSize(12);
-        pdf.text(title, margin, 24);
-        pdf.setFont("helvetica", "normal");
-        pdf.setFontSize(9);
-        pdf.setTextColor(91, 105, 125);
-        const periodDescription = statementType === "cash"
-          ? `Period: ${currentLabel}  |  ${currency}`
-          : `${currentLabel}  |  Prior: ${priorLabel}  |  ${currency}`;
-        pdf.text(periodDescription, margin, 30);
+        pdf.text(title, margin, 24, { maxWidth: pageWidth - margin * 2 });
+        pdf.setFontSize(11);
+        pdf.text(headingPeriod, margin, 31, { maxWidth: pageWidth - margin * 2 });
 
         const tableOptions = {
           theme: "grid" as const,
           margin: { left: margin, right: margin },
-          styles: { font: "helvetica", fontSize: 8, cellPadding: 2, textColor: [35, 49, 70] as [number, number, number] },
-          headStyles: { fillColor: [13, 71, 161] as [number, number, number], textColor: [255, 255, 255] as [number, number, number], fontStyle: "bold" as const },
-          alternateRowStyles: { fillColor: [245, 248, 252] as [number, number, number] },
+          styles: { font: "helvetica", fontSize: 8, cellPadding: 2, textColor: [34, 34, 34] as [number, number, number] },
+          headStyles: { fillColor: [232, 232, 232] as [number, number, number], textColor: [17, 17, 17] as [number, number, number], fontStyle: "bold" as const },
+          alternateRowStyles: { fillColor: [248, 248, 248] as [number, number, number] },
           columnStyles: { 0: { cellWidth: 91 }, 1: { halign: "right" as const }, 2: { halign: "right" as const } },
-          startY: 35,
+          startY: 38,
         };
 
         if (statementType === "income" || statementType === "balance") {
@@ -260,7 +301,7 @@ export default function StatementsPage({ businessId }: StatementsPageProps) {
           if (!isIncome) {
             const finalY = lastTableEndY(pdf) + 6;
             pdf.setFontSize(8);
-            pdf.setTextColor(91, 105, 125);
+            pdf.setTextColor(95, 95, 95);
             pdf.text(
               `Accounting equation check: ${checkStatus(data.balance_sheet.current.balance_check)}  |  Prior: ${checkStatus(data.balance_sheet.prior.balance_check)}`,
               margin,
@@ -300,11 +341,11 @@ export default function StatementsPage({ businessId }: StatementsPageProps) {
           ]],
         ];
 
-        let startY = 35;
+        let startY = 38;
         flowSections.forEach(([heading, values, definitions]) => {
           pdf.setFont("helvetica", "bold");
           pdf.setFontSize(9);
-          pdf.setTextColor(23, 43, 77);
+          pdf.setTextColor(17, 17, 17);
           pdf.text(heading, margin, startY + 4);
           autoTable(pdf, {
             ...tableOptions,
@@ -329,7 +370,7 @@ export default function StatementsPage({ businessId }: StatementsPageProps) {
         const checkY = lastTableEndY(pdf) + 6;
         if (checkY < pdf.internal.pageSize.getHeight() - margin) {
           pdf.setFontSize(8);
-          pdf.setTextColor(91, 105, 125);
+          pdf.setTextColor(95, 95, 95);
           pdf.text(`Cash reconciliation check: ${checkStatus(flow.cash_check)}`, margin, checkY);
         }
       });
@@ -339,7 +380,7 @@ export default function StatementsPage({ businessId }: StatementsPageProps) {
         pdf.setPage(page);
         pdf.setFont("helvetica", "normal");
         pdf.setFontSize(8);
-        pdf.setTextColor(130, 140, 153);
+        pdf.setTextColor(130, 130, 130);
         pdf.text(`Page ${page} of ${totalPages}`, pageWidth - margin, pdf.internal.pageSize.getHeight() - 7, { align: "right" });
       }
       const businessName = data.business.business_name.trim().replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase() || "business";
@@ -358,20 +399,21 @@ export default function StatementsPage({ businessId }: StatementsPageProps) {
 
     if (statementType === "income" || statementType === "balance") {
       const income = statementType === "income";
-      const title = income ? "Income Statement" : "Balance Sheet";
+      const title = statementTitle(statementType);
       const currentValues = income ? data.income_statement.current : data.balance_sheet.current;
       const priorValues = income ? data.income_statement.prior : data.balance_sheet.prior;
       const definitions = income ? incomeRows : balanceRows;
+      const headingPeriod = statementPeriodHeading(statementType, periodType, data.periods.current_end);
       const currentPeriodLabel = income ? currentLabel : `As of ${data.periods.current_end}`;
       const priorPeriodLabel = income ? priorLabel : `As of ${data.periods.prior_end}`;
       return (
         <div className="statement-paper">
           <div className="statement-header">
-            <div>
-              <span className="eyebrow">{data.business.business_name}</span>
+            <div className="statement-heading-copy">
+              <strong className="statement-business-name">{data.business.business_name}</strong>
               <h2>{title}</h2>
+              <p>{headingPeriod}</p>
             </div>
-            <div className="statement-meta">{currency}</div>
           </div>
           <div className="statement-grid">
             <div className="statement-section">
@@ -426,30 +468,25 @@ export default function StatementsPage({ businessId }: StatementsPageProps) {
     return (
       <div className="statement-paper">
         <div className="statement-header">
-          <div>
-            <span className="eyebrow">{data.business.business_name}</span>
-            <h2>Cash Flow Statement</h2>
+          <div className="statement-heading-copy">
+            <strong className="statement-business-name">{data.business.business_name}</strong>
+            <h2>{statementTitle("cash")}</h2>
+            <p>{statementPeriodHeading("cash", periodType, data.periods.current_end)}</p>
           </div>
-          <div className="statement-meta">{currentLabel} · {currency}</div>
         </div>
         {flowSections.map(([heading, values, definitions]) => (
           <div className="statement-section" key={heading}>
             <h3>{heading}</h3>
-            {definitions.map(([label, key]) => (
-              <div className="statement-row" key={key}>
-                <span>{label}</span>
-                <strong>{money(values[key], currency)}</strong>
-              </div>
-            ))}
+            {definitions.map(([label, key]) => statementRow(label, key, values[key] as DecimalValue, currency))}
           </div>
         ))}
-        <div className="statement-section">
-          <div className="statement-row statement-total">
-            <span>Net change in cash</span>
-            <strong>{money(flow.net_cash_change, currency)}</strong>
+        <div className="statement-section statement-cash-summary">
+          {statementRow("Net change in cash", "net_change_in_cash", flow.net_cash_change, currency)}
+          {statementRow("Cash at start", "cash_at_start", flow.cash_at_start, currency)}
+          <div className="statement-row statement-row-total">
+            <span>Cash at end</span>
+            <strong>{money(flow.cash_at_end, currency)}</strong>
           </div>
-          <div className="statement-row"><span>Cash at start</span><strong>{money(flow.cash_at_start, currency)}</strong></div>
-          <div className="statement-row"><span>Cash at end</span><strong>{money(flow.cash_at_end, currency)}</strong></div>
         </div>
         <div className="statement-footnote">
           Cash reconciliation check: {checkStatus(flow.cash_check)}
@@ -466,7 +503,7 @@ export default function StatementsPage({ businessId }: StatementsPageProps) {
         description="Comparative statements are calculated from posted journal entries. Income and balance sheet checks reconcile automatically."
         action={
           <div className="button-row">
-            <button className="button button-secondary" type="button" onClick={() => setRefreshKey((value) => value + 1)}>
+            <button className="button button-secondary" type="button" onClick={() => { clearGetCache(); setRefreshKey((value) => value + 1); }}>
               <RefreshCw size={16} /> Refresh
             </button>
             <button className="button button-primary" type="button" onClick={downloadPdf} disabled={loading || exportingPdf || !data}>
@@ -477,7 +514,6 @@ export default function StatementsPage({ businessId }: StatementsPageProps) {
       />
 
       {error ? <Notice kind="error">{error}</Notice> : null}
-      {notice ? <Notice kind="success">{notice}</Notice> : null}
 
       <section className="surface report-setup" aria-label="Statement setup">
         <div className="report-setup-heading">
@@ -485,46 +521,43 @@ export default function StatementsPage({ businessId }: StatementsPageProps) {
             <span className="eyebrow">REPORT SETUP</span>
             <h2>Choose your reporting period</h2>
           </div>
-          <p>The prior period is calculated automatically.</p>
+          <p>Pick a period, then apply it. The comparison period is picked for you.</p>
         </div>
-        <div className="report-setup-grid">
+        <form
+          className="report-setup-grid"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!draftPeriods) return;
+            setPeriodType(draftType);
+            setSelectedDate(draftDate);
+          }}
+        >
           <label className="field report-setup-period">
             <span>Period type</span>
-            <select value={periodType} onChange={(event) => setPeriodType(event.target.value as PeriodType)}>
+            <select value={draftType} onChange={(event) => setDraftType(event.target.value as PeriodType)}>
               <option value="month">Month</option>
               <option value="quarter">Quarter</option>
               <option value="year">Year</option>
             </select>
           </label>
           <label className="field report-setup-date">
-            <span>Date within current period</span>
-            <input type="date" value={selectedDate} onChange={(event) => setSelectedDate(event.target.value)} />
+            <span>Any date in the period</span>
+            <input type="date" required value={draftDate} onChange={(event) => setDraftDate(event.target.value)} />
           </label>
-          <div className="report-currency-control">
-            <label className="field">
-              <span>Business currency (ISO code)</span>
-              <input
-                id="statement-currency"
-                value={currency}
-                maxLength={3}
-                onChange={(event) => setCurrency(event.target.value.toUpperCase())}
-              />
-            </label>
-            <button className="button button-secondary report-currency-save" type="button" onClick={saveCurrency} disabled={savingCurrency || loading}>
-              <Save size={16} /> {savingCurrency ? "Saving..." : "Save"}
-            </button>
-          </div>
-        </div>
+          <button className="button button-primary report-apply" type="submit" disabled={!draftPending || !draftPeriods || loading}>
+            <Check size={16} /> Apply
+          </button>
+          {draftPeriods ? (
+            <p className={`report-period-line${draftPending ? " report-period-pending" : ""}`} aria-live="polite">
+              {draftPending ? <span className="report-period-badge">Not applied yet</span> : null}
+              {draftPending ? "New period" : "Showing"} <strong>{periodRange(draftPeriods.start_date, draftPeriods.end_date)}</strong>
+              {" · compared with "}<strong>{periodRange(draftPeriods.prior_start_date, draftPeriods.prior_end_date)}</strong>
+            </p>
+          ) : null}
+        </form>
       </section>
 
-      {periods ? (
-        <p className="statement-period">
-          Current period: <strong>{periods.start_date} – {periods.end_date}</strong>
-          {" · "}Prior period: <strong>{periods.prior_start_date} – {periods.prior_end_date}</strong>
-        </p>
-      ) : null}
-
-      {loading ? <LoadingState label="Loading statements" /> : null}
+      {loading ? <LoadingState label="Loading statements" shape="statement" /> : null}
 
       {!loading && data ? (
         <>

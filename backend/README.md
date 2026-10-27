@@ -29,7 +29,7 @@ Account endpoints:
 - `GET /auth/me` — restore the current account and setup status
 - `POST /auth/logout` — revoke the current session
 
-Business and financial endpoints require `Authorization: Bearer <access_token>`. The API checks account membership for each business. Balances, inventory, transactions, and transaction imports remain unavailable until an opening position has been saved.
+Business and financial endpoints require `Authorization: Bearer <access_token>`. The API checks account membership for each business. Balances, transactions, and transaction imports remain unavailable until an opening position has been saved.
 
 Business endpoints:
 - `POST /business/` — create an additional business for the signed-in account
@@ -43,18 +43,16 @@ Business endpoints:
 - `GET /business/{business_id}/balances` — fetch account balances and equation status
 - `POST /business/{business_id}/month-end/preview` and `/close` — preview and confirm the period close
 - `GET /business/{business_id}/month-end` — list confirmed close periods
-- `GET /business/{business_id}/inventory-items` — list named inventory items
-- `POST /business/{business_id}/inventory-items` — assign opening inventory value to items
 - `POST /business/{business_id}/imports/opening-position/preview` and `/confirm` — map and import opening-balance sheets
 - `POST /business/{business_id}/imports/transactions/preview` and `/confirm` — validate and import transaction sheets
 
-Transactions use rule-based accounting and weighted-average inventory costing. Opening receivables and payables must be allocated to named customers and suppliers so payments can be checked against party-specific balances. Opening asset/liability values are validated against equity; omitted equity is calculated automatically.
+Transactions use rule-based accounting. Opening receivables and payables must be allocated to named customers and suppliers so payments can be checked against party-specific balances. Opening asset/liability values are validated against equity; omitted equity is calculated automatically.
 
 Bookkeeping also accepts the finance team's transaction categories and posts balanced journal lines to the corresponding chart-of-accounts codes. A product-sale cost omitted by the user is estimated from the business's historical COGS-to-sales ratio; if there is not enough history, the sale is rejected so profit is not silently overstated. Equipment and loan classification details are captured on new entries. Posted transactions are retained: use the linked reverse action instead of deleting or editing them. Older transaction categories and records remain supported.
 
 Customer deposits are tracked by customer and can be applied to an outstanding receivable without a cash movement. Sales returns link to the original sale; refunds reduce cash, while credit notes reduce receivables. Credit invoices and supplier balances can be settled from the linked transaction action.
 
-Month-end is an explicit preview/confirm workflow. The preview includes straight-line depreciation from an equipment purchase month, accrued expenses, prepaid releases, inventory counts at weighted-average cost, and automatic reclassification of the part of each long-term loan due within 12 months. Confirmed periods are immutable; new transactions cannot be backdated into a closed month. Later reversals replay the confirmed journal adjustments so close balances remain intact.
+Month-end is an explicit preview/confirm workflow. The preview includes straight-line depreciation from an equipment purchase month, accrued expenses (reversed automatically on the 1st of the next month), prepaid releases, and automatic reclassification of the part of each long-term loan due within 12 months. Confirmed periods are immutable; new transactions cannot be backdated into a closed month. Later reversals replay the confirmed journal adjustments so close balances remain intact.
 
 Spreadsheet imports accept `.csv` and `.xlsx` files. Preview suggests mappings for common column names; clients can send a custom field-to-header mapping and a date format before confirming an import.
 

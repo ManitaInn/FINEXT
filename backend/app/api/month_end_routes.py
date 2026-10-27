@@ -1,5 +1,5 @@
 from calendar import monthrange
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from uuid import UUID
 
@@ -21,8 +21,9 @@ from app.tables.inventory_item import InventoryItem
 from app.tables.journal_entry import JournalEntry
 from app.tables.loan import LoanRecord
 from app.tables.month_end_close import MonthEndClose
+from app.tables.opening_position import OpeningPosition
 from app.schemas.month_end import MonthEndCloseRequest
-from app.services.accounting import check_equation, ensure_balances
+from app.services.accounting import check_equation, current_portion_account, ensure_balances
 from app.services.journal import record_journal_entry
 from app.services.loan_schedule import due_within_twelve_months
 
@@ -30,6 +31,7 @@ router = APIRouter(prefix="/business", tags=["month-end"])
 ZERO = Decimal("0")
 CENT = Decimal("0.01")
 DEPRECIABLE_MONTHS = 12
+ACCRUAL_REVERSAL_SOURCE = "accrual_reversal"
 
 
 def _month_end(period: date) -> date:
@@ -101,6 +103,38 @@ def _preview(db: Session, business_id: UUID, payload: MonthEndCloseRequest):
                 "amount": amount,
             }
         )
+
+    # Starting equipment entered with the opening balances: its remaining value is spread over
+    # the years it will still be used, starting the month after the opening date.
+    opening_equipment_needs_life = None
+    position = db.query(OpeningPosition).filter(OpeningPosition.business_id == business_id).first()
+    opening_net = (
+        Decimal(position.fixed_assets or 0) - Decimal(position.accumulated_depreciation or 0)
+        if position is not None
+        else ZERO
+    )
+    if position is not None and opening_net > ZERO:
+        if not position.fixed_assets_useful_life_years:
+            opening_equipment_needs_life = {"net_value": opening_net}
+        else:
+            start = (position.as_of_date or position.created_at.date()) + timedelta(days=1)
+            total_months = position.fixed_assets_useful_life_years * DEPRECIABLE_MONTHS
+            elapsed_months = (
+                (payload.period.year - start.year) * DEPRECIABLE_MONTHS + payload.period.month - start.month + 1
+            )
+            done_months = position.opening_equipment_months_depreciated or 0
+            done_amount = Decimal(position.opening_equipment_depreciated or 0)
+            months_due = max(0, min(total_months, elapsed_months) - done_months)
+            remaining = opening_net - done_amount
+            if months_due and remaining > ZERO:
+                monthly_amount = (opening_net / total_months).quantize(CENT, rounding=ROUND_HALF_UP)
+                amount = min(monthly_amount * months_due, remaining).quantize(CENT)
+                if months_due == total_months - done_months:
+                    amount = remaining
+                effects.extend(((A.DEPRECIATION_EXPENSE, amount), (A.ACCUMULATED_DEPRECIATION, amount)))
+                depreciation_items.append(
+                    {"asset_id": None, "asset_name": "Starting equipment", "months": months_due, "amount": amount}
+                )
 
     accrual_items = []
     permitted_expenses = set(EXPENSE_ACCOUNTS) - {A.COGS}
@@ -214,13 +248,14 @@ def _preview(db: Session, business_id: UUID, payload: MonthEndCloseRequest):
         change = (target - Decimal(loan.current_portion or 0)).quantize(CENT)
         if change == ZERO:
             continue
-        effects.extend(((A.LONG_TERM_LOANS, -change), (A.SHORT_TERM_BANK_LOANS, change)))
+        short_term = current_portion_account(loan)
+        effects.extend(((A.LONG_TERM_LOANS, -change), (short_term, change)))
         reclassification_items.append(
             {
                 "loan_id": loan.id,
                 "lender": loan.lender,
                 "from_account": A.LONG_TERM_LOANS.value,
-                "to_account": A.SHORT_TERM_BANK_LOANS.value,
+                "to_account": short_term.value,
                 "amount": change,
                 "current_portion_after": target,
             }
@@ -250,6 +285,7 @@ def _preview(db: Session, business_id: UUID, payload: MonthEndCloseRequest):
         "stock_count_adjustments": stock_items,
         "loan_reclassifications": reclassification_items,
         "loan_reclassifications_skipped": skipped_loans,
+        "opening_equipment_needs_life": opening_equipment_needs_life,
         "journal_lines": [
             {"account": account.value, "change": delta}
             for account, delta in effects
@@ -282,6 +318,11 @@ def close_month(
     for account, delta in effects:
         balances[account.value].balance += delta
     for item in preview["depreciation"]:
+        if item["asset_id"] is None:  # starting equipment, tracked on the opening position
+            position = db.query(OpeningPosition).filter(OpeningPosition.business_id == business_id).one()
+            position.opening_equipment_depreciated = Decimal(position.opening_equipment_depreciated or 0) + item["amount"]
+            position.opening_equipment_months_depreciated = (position.opening_equipment_months_depreciated or 0) + item["months"]
+            continue
         asset = db.query(FixedAsset).filter(FixedAsset.id == item["asset_id"]).one()
         asset.accumulated_depreciation += item["amount"]
         asset.months_depreciated += item["months"]
@@ -315,12 +356,39 @@ def close_month(
             if effects
             else None
         )
+        # Accruals reverse on the 1st of the next month, so the real bill recorded later
+        # replaces the estimate instead of counting the same expense twice.
+        reversal_effects = [
+            effect
+            for adjustment in payload.accruals
+            for effect in (
+                (adjustment.account, -adjustment.amount),
+                (A.ACCRUED_EXPENSES, -adjustment.amount),
+            )
+        ]
+        accrual_reversal = None
+        if reversal_effects:
+            for account, delta in reversal_effects:
+                balances[account.value].balance += delta
+            accrual_reversal = record_journal_entry(
+                db,
+                business_id,
+                preview["close_date"] + timedelta(days=1),
+                reversal_effects,
+                description=f"Reversal of {payload.period:%Y-%m} accrued expenses",
+                source_type=ACCRUAL_REVERSAL_SOURCE,
+            )
         close = MonthEndClose(
             business_id=business_id,
             period=payload.period,
             journal_entry_id=journal.id if journal else None,
             details={
                 "request": payload.model_dump(mode="json"),
+                "accrual_reversal_journal_entry_id": accrual_reversal.id if accrual_reversal else None,
+                "depreciation": [
+                    {"asset_name": item["asset_name"], "months": item["months"], "amount": str(item["amount"])}
+                    for item in preview["depreciation"]
+                ],
                 "stock_adjustments": [
                     {
                         "item_name": item["item_name"],
@@ -360,15 +428,28 @@ def list_month_end_closes(
     db: Session = Depends(get_db),
     _business: Business = Depends(require_completed_setup),
 ):
+    closes = (
+        db.query(MonthEndClose)
+        .filter(MonthEndClose.business_id == business_id)
+        .order_by(MonthEndClose.period.desc())
+        .all()
+    )
+    journal_ids = [close.journal_entry_id for close in closes if close.journal_entry_id is not None]
+    journals = {
+        entry.id: entry
+        for entry in db.query(JournalEntry).filter(JournalEntry.id.in_(journal_ids or [-1])).all()
+    }
     return [
         {
             "period": close.period,
             "closed_at": close.closed_at,
             "journal_entry_id": close.journal_entry_id,
             "details": close.details,
+            # What the close posted, so a locked month can still be reviewed.
+            "journal_lines": [
+                {"account_name": line.account_name, "debit": line.debit, "credit": line.credit}
+                for line in (journals[close.journal_entry_id].lines if close.journal_entry_id in journals else [])
+            ],
         }
-        for close in db.query(MonthEndClose)
-        .filter(MonthEndClose.business_id == business_id)
-        .order_by(MonthEndClose.period.desc())
-        .all()
+        for close in closes
     ]

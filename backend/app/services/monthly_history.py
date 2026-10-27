@@ -64,7 +64,7 @@ def _effects(txn) -> dict[str, Decimal]:
         e["cash"] = paid
     elif kind in {
         "operating_expense", "rent", "wages", "utilities", "transport", "marketing",
-        "repairs", "fees_licences", "other_cost",
+        "repairs", "fees_licences", "other_cost", "goods_for_resale",
     }:
         e["net_income"] = -amount
         e["equity"] = -amount

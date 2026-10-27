@@ -25,6 +25,10 @@ class OpeningPosition(Base):
     accounts_receivable = Column(Numeric(14, 2), nullable=True)
     fixed_assets = Column(Numeric(14, 2), nullable=True)
     accumulated_depreciation = Column(Numeric(14, 2), nullable=True)
+    # Years the starting equipment will still be used; month-end spreads its remaining value over them.
+    fixed_assets_useful_life_years = Column(Integer, nullable=True)
+    opening_equipment_months_depreciated = Column(Integer, nullable=True)
+    opening_equipment_depreciated = Column(Numeric(14, 2), nullable=True)
     other_long_term_assets = Column(Numeric(14, 2), nullable=True)
     outstanding_loans = Column(Numeric(14, 2), nullable=True)
     short_term_bank_loans = Column(Numeric(14, 2), nullable=True)
@@ -39,5 +43,20 @@ class OpeningPosition(Base):
     taxes_payable = Column(Numeric(14, 2), nullable=True)
     retained_earnings = Column(Numeric(14, 2), nullable=True)
     owners_equity = Column(Numeric(14, 2), nullable=True)
+
+    # Period-to-date operating figures supplied when existing records are available.
+    revenue = Column(Numeric(14, 2), nullable=True)
+    other_income = Column(Numeric(14, 2), nullable=True)
+    cost_of_goods_sold = Column(Numeric(14, 2), nullable=True)
+    wages_expense = Column(Numeric(14, 2), nullable=True)
+    rent_expense = Column(Numeric(14, 2), nullable=True)
+    utilities_expense = Column(Numeric(14, 2), nullable=True)
+    marketing_expense = Column(Numeric(14, 2), nullable=True)
+    transport_expense = Column(Numeric(14, 2), nullable=True)
+    depreciation_expense = Column(Numeric(14, 2), nullable=True)
+    other_operating_expenses = Column(Numeric(14, 2), nullable=True)
+    interest_expense = Column(Numeric(14, 2), nullable=True)
+    income_tax_expense = Column(Numeric(14, 2), nullable=True)
+    owner_drawings = Column(Numeric(14, 2), nullable=True)
 
     created_at = Column(DateTime(timezone=True), server_default=func.now())

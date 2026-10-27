@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
-import { Activity, AlertTriangle, CheckCircle2, RefreshCw, ShieldAlert } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { AlertCircle, AlertTriangle, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Info, RefreshCw } from "lucide-react";
 
-import { api, type FinancialRatio, type LoanScenarioAssessment, type RiskAnalysis, type UUID } from "../lib/api";
+import { api, clearGetCache, type FinancialRatio, type LoanScenarioAssessment, type RiskAnalysis, type RiskSignal, type UUID } from "../lib/api";
 import { describeError } from "../lib/errors";
-import DebtPanel from "../components/DebtPanel";
-import LoadingState from "../components/LoadingState";
+import { Term, usePlainLanguage, usePlainText, useTermText } from "../lib/wording";
+import DebtDetails, { borrowingTone, debtStatusTone, money as amountOrNA } from "../components/DebtPanel";
 import Notice from "../components/Notice";
 import PageHeading from "../components/PageHeading";
 
@@ -22,15 +22,6 @@ function percent(value: string | number | undefined): string {
   return `${numeric.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`;
 }
 
-function ratioValue(ratio: FinancialRatio): string {
-  if (ratio.value === null) return "Not available";
-  const value = Number(ratio.value);
-  const formatted = value.toLocaleString(undefined, {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
-  return ratio.unit === "%" ? `${formatted}%` : ratio.unit === "days" ? `${formatted} days` : `${formatted}x`;
-}
 
 function ratioStatusLabel(status: FinancialRatio["status"]): string {
   if (status === "red") return "Act";
@@ -40,34 +31,429 @@ function ratioStatusLabel(status: FinancialRatio["status"]): string {
   return "Not yet available";
 }
 
+const SIGNAL_UNITS: Record<string, { unit: "days" | "months" | "%" | "count" | "times"; caption?: string }> = {
+  customer_days_overdue: { unit: "days", caption: "oldest unpaid sale" },
+  supplier_days_unpaid: { unit: "days", caption: "oldest unpaid bill" },
+  cash_runway_months: { unit: "months", caption: "of expenses covered by cash" },
+  negative_operating_cash_flow_streak: { unit: "months", caption: "of negative cash flow in a row" },
+  profitable_months_with_falling_cash: { unit: "months", caption: "of falling cash despite profit" },
+  revenue_vs_3_month_average: { unit: "%", caption: "above the 3-month average" },
+  over_indebtedness: { unit: "count", caption: "debt tests out of range" },
+  current_ratio: { unit: "times", caption: "short-term items vs. bills due" },
+  debt_to_equity_ratio: { unit: "times", caption: "loans vs. owner money" },
+  interest_coverage: { unit: "times", caption: "profit vs. interest" },
+  dscr: { unit: "times", caption: "earnings vs. loan payments" },
+  gross_profit_margin: { unit: "%", caption: "of sales left after goods" },
+  net_profit_margin: { unit: "%", caption: "of sales kept as profit" },
+  ebitda_margin: { unit: "%", caption: "of sales from day-to-day running" },
+  operating_expense_ratio: { unit: "%", caption: "of sales spent on running costs" },
+  revenue_growth: { unit: "%", caption: "sales change vs. last month" },
+  debt_to_asset_ratio: { unit: "%", caption: "of assets paid for with loans" },
+  inventory_days: { unit: "days", caption: "for stock to sell" },
+  receivable_days: { unit: "days", caption: "for customers to pay" },
+};
+
 function signalValue(metric: string, value: string | number): string {
-  if (metric.endsWith("_pct")) return `${Number(value).toFixed(2)}%`;
-  if (metric === "negative_operating_cash_flow_streak") return `${value} months`;
+  const numeric = Number(value);
+  const unit = SIGNAL_UNITS[metric]?.unit ?? (metric.endsWith("_pct") ? "%" : undefined);
+  const plain = numeric.toLocaleString(undefined, { maximumFractionDigits: 2 });
+  if (unit === "%") return `${numeric.toFixed(1)}%`;
+  if (unit === "days") return `${plain} ${numeric === 1 ? "day" : "days"}`;
+  if (unit === "months") return `${plain} ${numeric === 1 ? "month" : "months"}`;
+  if (unit === "count") return plain;
+  if (unit === "times") return `${numeric.toFixed(2)}x`;
   return money(value);
 }
 
-function zoneWord(zone: string): string {
-  if (zone === "red") return "act";
-  if (zone === "yellow") return "watch";
-  if (zone === "green") return "within range";
-  return "not available";
+/** "1 customer balance(s)" -> "1 customer balance", "3 bill(s)" -> "3 bills". */
+function plural(text: string): string {
+  return text.replace(/\b(\d+)\s+([^;,.]*?)\(s\)/g, (_, count: string, noun: string) => `${count} ${noun}${count === "1" ? "" : "s"}`);
 }
+
+function actionSteps(action: string): string[] {
+  return action
+    .replace(/\.$/, "")
+    .split(/,\s+/)
+    .map((step) => step.trim())
+    .filter(Boolean)
+    .map((step) => step.charAt(0).toUpperCase() + step.slice(1));
+}
+
 
 function scoreTone(label: string) {
-  if (label === "Healthy") return "status-good";
-  if (label === "Needs Attention") return "status-warning";
-  return "status-danger";
+  if (label === "Healthy") return "risk-tone-healthy";
+  if (label === "Needs Attention") return "risk-tone-attention";
+  return "risk-tone-risk";
 }
 
-function readinessTone(label: string) {
-  if (label === "High") return "status-good";
-  if (label === "Moderate") return "status-warning";
-  return "status-danger";
+
+function healthHeadline(data: RiskAnalysis): string {
+  const count = data.signals.length;
+  if (count === 0) return "Nothing needs your attention right now. Keep recording transactions to keep this picture current.";
+  const high = data.signals.filter((signal) => signal.severity === "high").length;
+  const noun = count === 1 ? "thing" : "things";
+  return high > 0
+    ? `${count} ${noun} to look at, ${high} of them urgent. Start with the list below.`
+    : `${count} ${noun} to keep an eye on. None are urgent yet.`;
+}
+
+const SEVERITY = {
+  high: { label: "Urgent", icon: AlertTriangle },
+  medium: { label: "Watch", icon: AlertCircle },
+  low: { label: "Minor", icon: Info },
+} as const;
+
+function SignalCard({ signal, scorePoints }: { signal: RiskSignal; scorePoints?: number }) {
+  const say = usePlainText();
+  const severity = SEVERITY[signal.severity];
+  const SeverityIcon = severity.icon;
+  const [headline, ...rest] = say(plural(signal.detected_pattern)).split(/;\s*/);
+  const detail = rest.join("; ");
+  const steps = signal.suggested_action ? actionSteps(say(signal.suggested_action)) : [];
+  const caption = SIGNAL_UNITS[signal.metric]?.caption;
+
+  return (
+    <article className={`risk-signal-card risk-signal-${signal.severity}`}>
+      <div className="risk-signal-head">
+        <span className="risk-signal-icon"><SeverityIcon size={16} /></span>
+        <span className="risk-signal-category">{say(signal.category)}</span>
+        {scorePoints ? <span className="risk-signal-score" title="Added to your risk score">+{scorePoints}</span> : null}
+        <span className={`risk-severity risk-${signal.severity}`}>{severity.label}</span>
+      </div>
+      <div className="risk-signal-body">
+        <div className="risk-signal-stat">
+          <strong>{signalValue(signal.metric, signal.value)}</strong>
+          {caption ? <small>{caption}</small> : null}
+        </div>
+        <p className="risk-signal-headline">{headline.charAt(0).toUpperCase() + headline.slice(1)}</p>
+        {detail ? <p className="risk-signal-detail">{detail.charAt(0).toUpperCase() + detail.slice(1)}</p> : null}
+      </div>
+      <details className="risk-signal-extra">
+        <summary>{steps.length ? "What to do" : "Why this matters"} <ChevronDown size={14} /></summary>
+        {steps.length ? (
+          <ul className="risk-signal-steps">
+            {steps.map((step) => <li key={step}>{step}</li>)}
+          </ul>
+        ) : null}
+        <div className="risk-signal-why">
+          <span>Common causes</span>
+          <p>{say(signal.explanation)}</p>
+        </div>
+      </details>
+    </article>
+  );
+}
+
+type ExploreTab = "ratios" | "borrowing" | "method";
+
+const fixed = (value: number, digits = 2) => value.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+
+/** One everyday sentence saying what a ratio's value means for the business. */
+const PLAIN_RATIO: Record<string, (value: number) => string> = {
+  current_ratio: (v) => `You have $${fixed(v)} for every $1 of bills due within a year.`,
+  gross_profit_margin: (v) => `You keep $${fixed(v)} of every $100 of sales after paying for the goods.`,
+  net_profit_margin: (v) => `$${fixed(v)} of every $100 of sales is left as profit.`,
+  ebitda_margin: (v) => `$${fixed(v)} of every $100 of sales is profit from day-to-day running.`,
+  inventory_days: (v) => `Stock takes about ${fixed(v, 0)} days to sell.`,
+  receivable_days: (v) => `Customers take about ${fixed(v, 0)} days to pay you.`,
+  revenue_growth: (v) => (v >= 0 ? `Sales went up ${fixed(v, 1)}% compared with the month before.` : `Sales went down ${fixed(Math.abs(v), 1)}% compared with the month before.`),
+  operating_expense_ratio: (v) => `$${fixed(v)} of every $100 of sales goes on running costs.`,
+  debt_to_equity_ratio: (v) => `You have $${fixed(v)} of loans for every $1 of the owner's money in the business.`,
+  interest_coverage: (v) => `Profit covers loan interest ${fixed(v, 1)} times over.`,
+  debt_to_asset_ratio: (v) => `$${fixed(v)} of every $100 you own is paid for with loans.`,
+  dscr: (v) => `Earnings cover loan payments ${fixed(v, 1)} times over.`,
+};
+
+const PLAIN_STATUS: Record<FinancialRatio["status"], string> = {
+  green: "Good",
+  yellow: "Keep an eye on it",
+  red: "Needs action",
+  baseline_building: "Learning your usual level",
+  unavailable: "Not enough data yet",
+};
+
+/** "Healthy above 1.20" style guide line without zone jargon. */
+function plainGuide(ratio: FinancialRatio, format: (value: number) => string): string {
+  return ratio.direction === "higher" ? `Healthy above ${format(Number(ratio.yellow))}` : `Healthy below ${format(Number(ratio.yellow))}`;
+}
+
+function formatRatioNumber(value: number, unit: FinancialRatio["unit"]): string {
+  const formatted = value.toLocaleString(undefined, { minimumFractionDigits: unit === "days" ? 0 : 2, maximumFractionDigits: unit === "days" ? 0 : 2 });
+  return unit === "%" ? `${formatted}%` : unit === "days" ? `${formatted} days` : `${formatted}x`;
+}
+
+function RatioGauge({ ratio, compact = false }: { ratio: FinancialRatio; compact?: boolean }) {
+  const termText = useTermText();
+  const plain = usePlainLanguage();
+  const current = Number(ratio.value);
+  const watch = Number(ratio.yellow);
+  const act = Number(ratio.red);
+  const guide = Number(ratio.benchmark);
+  const own = ratio.comparison_type === "own_baseline" && ratio.comparison_value !== null ? Number(ratio.comparison_value) : null;
+  const higherIsBetter = ratio.direction === "higher";
+
+  const values = [current, watch, act, guide, ...(own === null ? [] : [own])];
+  const dataMin = Math.min(...values);
+  const dataMax = Math.max(...values);
+  const span = dataMax - dataMin || Math.abs(dataMax) || 1;
+  const minimum = dataMin >= 0 ? 0 : dataMin - span * 0.1;
+  const maximum = dataMax + span * 0.15;
+  const position = (value: number) => Math.min(100, Math.max(0, ((value - minimum) / (maximum - minimum)) * 100));
+
+  const zones = higherIsBetter
+    ? [
+        { key: "act", from: minimum, to: act },
+        { key: "watch", from: act, to: watch },
+        { key: "good", from: watch, to: maximum },
+      ]
+    : [
+        { key: "good", from: minimum, to: watch },
+        { key: "watch", from: watch, to: act },
+        { key: "act", from: act, to: maximum },
+      ];
+
+  const format = (value: number) => (plain && ratio.unit === "x" ? fixed(value) : formatRatioNumber(value, ratio.unit));
+  const [goodWord, watchWord, actWord] = plain ? ["Good", "Keep an eye on it", "Needs action"] : ["Good", "Watch", "Act"];
+  const zoneText = higherIsBetter
+    ? { good: `${goodWord}: above ${format(watch)}`, watch: `${watchWord}: ${format(act)} – ${format(watch)}`, act: `${actWord}: below ${format(act)}` }
+    : { good: `${goodWord}: below ${format(watch)}`, watch: `${watchWord}: ${format(watch)} – ${format(act)}`, act: `${actWord}: above ${format(act)}` };
+  const statusText = ratio.status === "green"
+    ? "is in the healthy range"
+    : ratio.status === "yellow"
+      ? "is in the watch zone, so keep an eye on it"
+      : ratio.status === "red"
+        ? "is in the act zone and needs attention"
+        : "is still building a baseline";
+
+  const guidePosition = position(guide);
+  const ownPosition = own === null ? null : position(own);
+  const ownOnSecondRow = ownPosition !== null && Math.abs(ownPosition - guidePosition) < 16;
+
+  return (
+    <div className="ratio-gauge">
+      {!compact ? (
+        <div className="ratio-gauge-head">
+          <strong>{format(current)}</strong>
+          <span className={`ratio-status ratio-status-${ratio.status}`}>{plain ? PLAIN_STATUS[ratio.status] : ratioStatusLabel(ratio.status)}</span>
+        </div>
+      ) : null}
+      {plain && PLAIN_RATIO[ratio.key] ? (
+        <p className="ratio-gauge-sentence">
+          {PLAIN_RATIO[ratio.key](current)} {plainGuide(ratio, format)}{own === null ? "." : `; your usual level is ${format(own)}.`}
+        </p>
+      ) : (
+        <p className="ratio-gauge-sentence">
+          {termText(ratio.label)} {statusText}. {higherIsBetter ? "Higher" : "Lower"} is better, and the guide is {format(guide)}
+          {own === null ? "." : `; your own average is ${format(own)}.`}
+        </p>
+      )}
+
+      <div
+        className={`ratio-gauge-chart${ownOnSecondRow ? " ratio-gauge-chart-tall" : ""}`}
+        role="img"
+        aria-label={`${termText(ratio.label)} ${format(current)}. ${zoneText.good}. ${zoneText.watch}. ${zoneText.act}. Guide ${format(guide)}${own === null ? "" : `, your average ${format(own)}`}.`}
+      >
+        <div className={`ratio-gauge-pin ratio-gauge-pin-${ratio.status}${position(current) > 85 ? " ratio-gauge-pin-end" : position(current) < 15 ? " ratio-gauge-pin-start" : ""}`} style={{ left: `${position(current)}%` }}>
+          <span>You · {format(current)}</span>
+        </div>
+        <div className="ratio-gauge-track">
+          {zones.map((zone) => (
+            <span
+              key={zone.key}
+              className={`ratio-zone ratio-zone-${zone.key}`}
+              style={{ left: `${position(zone.from)}%`, width: `${Math.max(0, position(zone.to) - position(zone.from))}%` }}
+            />
+          ))}
+        </div>
+        <div className="ratio-gauge-tick" style={{ left: `${guidePosition}%` }}><span>Guide {format(guide)}</span></div>
+        {own !== null && ownPosition !== null ? (
+          <div className={`ratio-gauge-tick ratio-gauge-tick-own${ownOnSecondRow ? " ratio-gauge-tick-low" : ""}`} style={{ left: `${ownPosition}%` }}>
+            <span>Your avg {format(own)}</span>
+          </div>
+        ) : null}
+      </div>
+
+      <div className="ratio-gauge-legend">
+        <span><i className="ratio-zone-good" />{zoneText.good}</span>
+        <span><i className="ratio-zone-watch" />{zoneText.watch}</span>
+        <span><i className="ratio-zone-act" />{zoneText.act}</span>
+      </div>
+    </div>
+  );
+}
+
+function niceStep(range: number, targetTicks: number): number {
+  const rough = range / targetTicks;
+  const magnitude = 10 ** Math.floor(Math.log10(rough));
+  const normalized = rough / magnitude;
+  const nice = normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 2.5 ? 2.5 : normalized <= 5 ? 5 : 10;
+  return nice * magnitude;
+}
+
+function monthName(month: string): string {
+  const date = new Date(`${month}-01T00:00:00`);
+  return Number.isNaN(date.getTime()) ? month : date.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+}
+
+function RecentTrendsChart({ points }: { points: NonNullable<RiskAnalysis["monthly_history"]> }) {
+  const [hoverIndex, setHoverIndex] = useState<number | null>(null);
+  const termText = useTermText();
+
+  if (!points.length) {
+    return <div className="chart-empty-state">Trend charts will appear after transactions are recorded in completed months.</div>;
+  }
+
+  const width = 720;
+  const height = 250;
+  const left = 54;
+  const right = 18;
+  const top = 18;
+  const bottom = 38;
+  const chartWidth = width - left - right;
+  const chartHeight = height - top - bottom;
+  const values = points.flatMap((point) => [Number(point.revenue), Number(point.net_income), Number(point.operating_cash_flow)]);
+  const dataMin = Math.min(0, ...values);
+  const dataMax = Math.max(0, ...values);
+  const step = niceStep(dataMax - dataMin || 1, 4);
+  const min = Math.floor(dataMin / step) * step;
+  const max = Math.ceil(dataMax / step) * step || step;
+  const ticks = Array.from({ length: Math.round((max - min) / step) + 1 }, (_, index) => max - index * step);
+  const x = (index: number) => left + (points.length === 1 ? chartWidth / 2 : (index / (points.length - 1)) * chartWidth);
+  const y = (value: number) => top + ((max - value) / (max - min)) * chartHeight;
+  const lines = [
+    { key: "revenue" as const, label: "Revenue", color: "#2784df" },
+    { key: "net_income" as const, label: termText("Net income"), color: "#18a67a" },
+    { key: "operating_cash_flow" as const, label: termText("Operating cash flow"), color: "#e6a018" },
+  ];
+  const labelIndexes = Array.from(new Set(Array.from({ length: Math.min(points.length, 6) }, (_, index) => Math.round(index * (points.length - 1) / (Math.min(points.length, 6) - 1 || 1)))));
+
+  function indexFromPointer(event: PointerEvent<SVGSVGElement>) {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const svgX = ((event.clientX - rect.left) / rect.width) * width;
+    if (points.length === 1) return 0;
+    const index = Math.round(((svgX - left) / chartWidth) * (points.length - 1));
+    return Math.min(points.length - 1, Math.max(0, index));
+  }
+
+  function handleKey(event: KeyboardEvent<SVGSVGElement>) {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    const delta = event.key === "ArrowRight" ? 1 : -1;
+    setHoverIndex((current) => Math.min(points.length - 1, Math.max(0, (current ?? (delta > 0 ? -1 : points.length)) + delta)));
+  }
+
+  const hovered = hoverIndex === null ? null : points[hoverIndex];
+  const tooltipLeft = hoverIndex === null ? 0 : (x(hoverIndex) / width) * 100;
+  const tooltipAlign = tooltipLeft < 20 ? "start" : tooltipLeft > 80 ? "end" : "center";
+
+  return (
+    <div className="risk-trend-visual">
+      <div className="risk-trend-canvas">
+        <svg
+          className="risk-trend-svg"
+          viewBox={`0 0 ${width} ${height}`}
+          role="img"
+          tabIndex={0}
+          aria-label={`Monthly revenue, net income, and operating cash flow across ${points.length} completed months. Use the arrow keys to read each month.`}
+          onPointerMove={(event) => setHoverIndex(indexFromPointer(event))}
+          onPointerDown={(event) => setHoverIndex(indexFromPointer(event))}
+          onPointerLeave={() => setHoverIndex(null)}
+          onKeyDown={handleKey}
+          onBlur={() => setHoverIndex(null)}
+        >
+          {ticks.map((value) => (
+            <g key={`grid-${value}`}>
+              <line x1={left} x2={width - right} y1={y(value)} y2={y(value)} className={value === 0 ? "risk-trend-zero" : "risk-trend-gridline"} />
+              <text x={left - 8} y={y(value) + 4} textAnchor="end" className="risk-trend-axis-label">{value.toLocaleString()}</text>
+            </g>
+          ))}
+          {hoverIndex !== null ? (
+            <line x1={x(hoverIndex)} x2={x(hoverIndex)} y1={top} y2={top + chartHeight} className="risk-trend-crosshair" />
+          ) : null}
+          {lines.map((line) => {
+            const path = points.map((point, index) => `${index === 0 ? "M" : "L"}${x(index).toFixed(2)},${y(Number(point[line.key])).toFixed(2)}`).join(" ");
+            return (
+              <g key={line.key}>
+                <path d={path} fill="none" stroke={line.color} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+                {points.map((point, index) => (
+                  <circle
+                    key={`${line.key}-${point.month}`}
+                    cx={x(index)}
+                    cy={y(Number(point[line.key]))}
+                    r={hoverIndex === index ? 6 : 4}
+                    fill={line.color}
+                    stroke="#fff"
+                    strokeWidth="2"
+                  />
+                ))}
+              </g>
+            );
+          })}
+          {labelIndexes.map((index) => (
+            <text key={`month-${points[index].month}`} x={x(index)} y={height - 10} textAnchor="middle" className="risk-trend-axis-label">{points[index].month}</text>
+          ))}
+        </svg>
+        {hovered ? (
+          <div className={`risk-trend-tooltip risk-trend-tooltip-${tooltipAlign}`} style={{ left: `${tooltipLeft}%` }} aria-live="polite">
+            <strong>{monthName(hovered.month)}</strong>
+            {lines.map((line) => (
+              <span key={line.key}>
+                <i style={{ background: line.color }} />
+                {line.label}
+                <b className={Number(hovered[line.key]) < 0 ? "risk-value-negative" : undefined}>{money(hovered[line.key])}</b>
+              </span>
+            ))}
+          </div>
+        ) : null}
+      </div>
+      <div className="risk-trend-legend">
+        {lines.map((line) => <span key={line.key}><i style={{ background: line.color }} />{line.label}</span>)}
+      </div>
+    </div>
+  );
+}
+
+function RiskDashboardLoading() {
+  return (
+    <div className="risk-loading-layout" aria-busy="true" aria-live="polite">
+      <div className="risk-loading-status"><span className="risk-loading-pulse" /> Analyzing your financial health</div>
+      <section className="surface risk-loading-summary">
+        <span className="loading-skeleton risk-loading-icon" />
+        <div className="risk-loading-summary-copy">
+          <span className="loading-skeleton risk-loading-kicker" />
+          <span className="loading-skeleton risk-loading-heading" />
+          <span className="loading-skeleton risk-loading-description" />
+        </div>
+        <span className="loading-skeleton risk-loading-pill" />
+      </section>
+      <div className="surface risk-loading-metrics">
+        {Array.from({ length: 4 }, (_, index) => <div className="risk-loading-metric" key={index}><span className="loading-skeleton" /><b className="loading-skeleton" /><span className="loading-skeleton" /></div>)}
+      </div>
+      <section className="surface risk-loading-signals">
+        <div className="risk-loading-title"><span className="loading-skeleton risk-loading-heading" /><span className="loading-skeleton risk-loading-description" /></div>
+        {[0, 1].map((index) => <div className="risk-loading-signal-row" key={index}><span className="loading-skeleton" /><b className="loading-skeleton" /></div>)}
+      </section>
+      <section className="surface risk-loading-panel risk-loading-trend">
+        <div className="risk-loading-title"><span className="loading-skeleton risk-loading-heading" /><span className="loading-skeleton risk-loading-description" /></div>
+        <svg viewBox="0 0 720 210" role="presentation" aria-hidden="true">
+          {[35, 75, 115, 155].map((y) => <line key={y} x1="46" x2="706" y1={y} y2={y} className="risk-loading-gridline" />)}
+          <path d="M50 150 C110 145 120 85 185 98 S280 130 335 92 S430 52 485 76 S590 120 650 45 S690 42 705 35" className="risk-loading-graph-line" />
+        </svg>
+        <div className="risk-loading-legend"><i /><i /><i /></div>
+      </section>
+      <div className="surface risk-loading-detail"><span className="loading-skeleton" /><span className="loading-skeleton" /></div>
+    </div>
+  );
 }
 
 export default function RiskDashboardPage({ businessId }: RiskDashboardPageProps) {
+  const termText = useTermText();
+  const plain = usePlainLanguage();
+  const say = usePlainText();
   const [data, setData] = useState<RiskAnalysis | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const loadedBusinessId = useRef<UUID | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [proposedAmount, setProposedAmount] = useState("");
@@ -75,33 +461,53 @@ export default function RiskDashboardPage({ businessId }: RiskDashboardPageProps
   const [scenario, setScenario] = useState<LoanScenarioAssessment | null>(null);
   const [scenarioLoading, setScenarioLoading] = useState(false);
   const [scenarioError, setScenarioError] = useState<string | null>(null);
-  const [selectedRiskCategory, setSelectedRiskCategory] = useState<string | null>(null);
   const [selectedRatioKey, setSelectedRatioKey] = useState("");
+  const signalRowRef = useRef<HTMLDivElement>(null);
+  const [signalScroll, setSignalScroll] = useState({ start: true, end: true });
+  const [exploreTab, setExploreTab] = useState<ExploreTab>("ratios");
 
   useEffect(() => {
     let current = true;
-    setLoading(true);
+    const refreshingExistingData = loadedBusinessId.current === businessId && data !== null;
+    if (refreshingExistingData) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
+      setData(null);
+    }
     setError(null);
-    setScenario(null);
-    setScenarioError(null);
+    if (!refreshingExistingData) {
+      setScenario(null);
+      setScenarioError(null);
+    }
 
     api.getRiskAnalysis(businessId)
       .then((result) => {
         if (!current) return;
         setData(result);
+        loadedBusinessId.current = businessId;
       })
       .catch((cause: unknown) => {
         if (!current) return;
         setError(describeError(cause));
       })
       .finally(() => {
-        if (current) setLoading(false);
+        if (current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       });
 
     return () => {
       current = false;
     };
   }, [businessId, refreshKey]);
+
+  useEffect(() => {
+    updateSignalScroll();
+    window.addEventListener("resize", updateSignalScroll);
+    return () => window.removeEventListener("resize", updateSignalScroll);
+  }, [data]);
 
   async function assessScenario() {
     setScenarioLoading(true);
@@ -122,13 +528,12 @@ export default function RiskDashboardPage({ businessId }: RiskDashboardPageProps
 
   const metrics = useMemo(() => {
     if (!data) return [];
+    const { net_profit_margin, current_ratio, working_capital, operating_cash_flow } = data.metrics;
     return [
-      { label: "Gross profit margin", value: percent(data.metrics.gross_profit_margin), note: "Profitability" },
-      { label: "Net profit margin", value: percent(data.metrics.net_profit_margin), note: "Profitability" },
-      { label: "Current ratio", value: data.metrics.current_ratio === null ? "N/A" : money(data.metrics.current_ratio), note: "Liquidity" },
-      { label: "Debt-to-equity", value: money(data.metrics.debt_to_equity_ratio), note: "Debt" },
-      { label: "Working capital", value: money(data.metrics.working_capital), note: "Working capital" },
-      { label: "Operating cash flow", value: money(data.metrics.operating_cash_flow), note: "Cash flow" },
+      { label: "Profit margin", value: percent(net_profit_margin), hint: "of revenue kept as profit", negative: Number(net_profit_margin) < 0 },
+      { label: "Current ratio", value: current_ratio === null ? "N/A" : `${money(current_ratio)}x`, hint: "cash and short-term items vs. bills due", negative: current_ratio !== null && Number(current_ratio) < 1 },
+      { label: "Working capital", value: money(working_capital), hint: "cushion after short-term bills", negative: Number(working_capital) < 0 },
+      { label: "Operating cash flow", value: money(operating_cash_flow), hint: "cash made by running the business", negative: Number(operating_cash_flow) < 0 },
     ];
   }, [data]);
 
@@ -136,461 +541,372 @@ export default function RiskDashboardPage({ businessId }: RiskDashboardPageProps
     () => Object.entries(data?.risk_aggregation.category_points ?? {}).sort((a, b) => b[1] - a[1]),
     [data],
   );
-  const selectedRatio = data?.ratio_framework.ratios.find((ratio) => ratio.key === selectedRatioKey)
-    ?? data?.ratio_framework.ratios[0];
-  const filteredSignals = selectedRiskCategory
-    ? data?.signals.filter((signal) => signal.category === selectedRiskCategory) ?? []
-    : data?.signals ?? [];
+  const severityRank = { high: 0, medium: 1, low: 2 };
+  const sortedSignals = [...(data?.signals ?? [])].sort((a, b) => severityRank[a.severity] - severityRank[b.severity]);
+  // Only the strongest signal in each category counts towards the score, so only it carries the badge.
+  const categoryPoints = new Map(riskCategories);
+  const scoredSignals = new Map<RiskSignal, number>();
+  for (const signal of sortedSignals) {
+    const points = categoryPoints.get(signal.category);
+    if (points && ![...scoredSignals.keys()].some((scored) => scored.category === signal.category)) {
+      scoredSignals.set(signal, points * 10);
+    }
+  }
+  const flaggedRatios = data?.ratio_framework.ratios.filter((ratio) => ratio.status === "red" || ratio.status === "yellow").length ?? 0;
 
-  const ratioChartScale = useMemo(() => {
-    if (!selectedRatio) return null;
-    const values = [
-      Number(selectedRatio.value ?? 0),
-      Number(selectedRatio.benchmark),
-      Number(selectedRatio.yellow),
-      Number(selectedRatio.red),
-      ...(selectedRatio.comparison_value === null ? [] : [Number(selectedRatio.comparison_value)]),
-    ];
-    const minimum = Math.min(0, ...values);
-    const maximum = Math.max(0, ...values);
-    const padding = Math.max((maximum - minimum) * 0.12, 0.5);
-    return { minimum: minimum - padding, maximum: maximum + padding };
-  }, [selectedRatio]);
+  function updateSignalScroll() {
+    const row = signalRowRef.current;
+    if (!row) return;
+    setSignalScroll({ start: row.scrollLeft <= 4, end: row.scrollLeft + row.clientWidth >= row.scrollWidth - 4 });
+  }
+
+  function scrollSignals(direction: -1 | 1) {
+    const row = signalRowRef.current;
+    const card = row?.firstElementChild as HTMLElement | null;
+    if (!row || !card) return;
+    row.scrollBy({ left: direction * (card.offsetWidth + 12), behavior: "smooth" });
+  }
+
+  const tabs: { key: ExploreTab; label: string; badge?: string; tone?: string }[] = data ? [
+    { key: "ratios", label: termText("Ratios"), badge: flaggedRatios ? `${flaggedRatios} flagged` : undefined, tone: flaggedRatios ? "warning" : undefined },
+    ...(data.debt_assessment || data.loan_readiness ? [{
+      key: "borrowing" as const,
+      label: "Borrowing",
+      badge: data.debt_assessment ? say(data.debt_assessment.over_indebtedness.label) : undefined,
+      tone: data.debt_assessment?.over_indebtedness.status === "over_indebted" ? "danger" : data.debt_assessment?.over_indebtedness.status === "approaching" ? "warning" : "good",
+    }] : []),
+    { key: "method", label: "How scoring works" },
+  ] : [];
+  const activeTab = tabs.some((tab) => tab.key === exploreTab) ? exploreTab : "ratios";
 
   return (
-    <div className="page-stack">
+    <div className="page-stack risk-dashboard-page">
       <PageHeading
-        eyebrow="WORKSPACE / RISK & PATTERN ANALYSIS"
-        title="Financial health dashboard"
-        description="Review rule-based financial health, ratio thresholds, and early-warning signals from your recorded transactions, each with a suggested next step."
+        eyebrow="WORKSPACE / FINANCIAL HEALTH"
+        title="Financial Health"
+        description="How the business is doing, what to watch, and where to dig deeper."
         action={
-          <button className="button button-secondary" type="button" disabled={loading} onClick={() => setRefreshKey((value) => value + 1)}>
-            <RefreshCw size={16} /> {loading ? "Analyzing…" : "Run analysis"}
+          <button className="button button-secondary" type="button" disabled={loading || refreshing} onClick={() => { clearGetCache(); setRefreshKey((value) => value + 1); }}>
+            <RefreshCw size={16} className={refreshing ? "spin" : undefined} /> {loading ? "Analyzing…" : refreshing ? "Updating…" : "Refresh"}
           </button>
         }
       />
 
       {error ? <Notice kind="error">{error}</Notice> : null}
-      {loading ? <LoadingState label="Loading risk analysis" /> : null}
+      {loading || loadedBusinessId.current !== businessId ? <RiskDashboardLoading /> : null}
 
-      {!loading && data ? (
+      {!loading && loadedBusinessId.current === businessId && data ? (
         <>
-          <section className={`surface risk-summary ${scoreTone(data.overall_health)}`}>
-            <div className="summary-icon"><ShieldAlert size={25} /></div>
-            <div className="summary-copy">
-              <span className="eyebrow">CURRENT FINANCIAL HEALTH</span>
-              <h2>{data.overall_health}</h2>
-              <p>
-                {data.signals.length > 0
-                  ? `${data.signals.length} current or persistent risk signal(s) detected.`
-                  : "No current threshold breaches detected."}
-                {" "}Severity-weighted indicator score: {data.overall_risk_score}/100.
-              </p>
-              {Object.keys(data.risk_aggregation.category_points).length > 0 ? (
-                <small className="risk-score-breakdown">
-                  {Object.entries(data.risk_aggregation.category_points)
-                    .map(([category, points]) => `${category}: ${points} pts`)
-                    .join(" · ")}
-                </small>
-              ) : null}
+          <section className={`surface risk-hero ${scoreTone(data.overall_health)}`}>
+            <div className="risk-hero-top">
+              <div className="risk-hero-copy">
+                <span className="eyebrow">OVERALL HEALTH</span>
+                <h2>{data.overall_health}</h2>
+                <p>{healthHeadline(data)}</p>
+              </div>
+              <div className="risk-hero-score">
+                <div
+                  className={`risk-score-gauge ${scoreTone(data.overall_health)}`}
+                  role="img"
+                  aria-label={`Risk score ${data.overall_risk_score} out of 100, lower is better`}
+                  style={{ background: `conic-gradient(currentColor ${data.overall_risk_score}%, rgb(13 71 161 / 10%) 0)` }}
+                >
+                  <span><strong>{data.overall_risk_score}</strong><small>/100</small></span>
+                </div>
+                <small>Risk score<br />lower is better</small>
+              </div>
             </div>
-            <span className={`status-pill ${scoreTone(data.overall_health)}`}>{data.overall_health}</span>
+            {riskCategories.length > 0 ? (
+              <div className="risk-score-build risk-score-build-compact">
+                <div className="risk-score-build-head">
+                  <span>What makes up the score</span>
+                  <small>{riskCategories.map(([category, points]) => `${say(category)} +${points * 10}`).join(" · ")}</small>
+                </div>
+                <div className="risk-score-build-track" role="img" aria-label={`Risk score ${data.overall_risk_score}: ${riskCategories.map(([category, points]) => `${say(category)} ${points * 10}`).join(", ")}`}>
+                  {riskCategories.map(([category, points]) => (
+                    <span
+                      key={category}
+                      className={`risk-score-segment risk-points-${points}`}
+                      style={{ width: `${Math.min(points * 10, 100)}%` }}
+                      title={`${say(category)}: +${points * 10}`}
+                    />
+                  ))}
+                </div>
+                <div className="risk-score-build-scale" aria-hidden="true">
+                  <span style={{ left: "0%" }}>0</span>
+                  <span style={{ left: "20%" }}>20 · Needs attention</span>
+                  <span style={{ left: "60%" }}>60 · At risk</span>
+                  <span style={{ left: "100%" }}>100</span>
+                </div>
+              </div>
+            ) : null}
+            <dl className="risk-hero-metrics">
+              {metrics.map((metric) => (
+                <div key={metric.label}>
+                  <dt><Term>{metric.label}</Term></dt>
+                  <dd className={metric.negative ? "risk-value-negative" : undefined}>{metric.value}</dd>
+                  <small>{say(metric.hint)}</small>
+                </div>
+              ))}
+            </dl>
           </section>
 
-          <div className="risk-chart-grid">
-            <section className="surface risk-chart-panel">
-              <div className="section-title-row">
-                <div className="section-icon"><Activity size={17} /></div>
-                <div>
-                  <h2>Risk score by category</h2>
-                  <p>Severity-weighted points in the current assessment. Select a category to filter its signals.</p>
-                </div>
-              </div>
-              {riskCategories.length > 0 ? (
-                <>
-                  <div className="risk-category-chart" role="group" aria-label="Risk points by category">
-                    {riskCategories.map(([category, points]) => {
-                      const maximum = Math.max(...riskCategories.map(([, score]) => score), 1);
-                      const selected = selectedRiskCategory === category;
-                      return (
-                        <button
-                          className={`risk-category-bar${selected ? " risk-category-bar-selected" : ""}`}
-                          key={category}
-                          type="button"
-                          aria-pressed={selected}
-                          onClick={() => setSelectedRiskCategory(selected ? null : category)}
-                        >
-                          <span className="risk-category-label">{category}</span>
-                          <span className="risk-category-track">
-                            <span style={{ width: `${(points / maximum) * 100}%` }} />
-                          </span>
-                          <strong>{points} pts</strong>
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <small className="risk-chart-note">
-                    Scores are a rule-based heuristic, not a probability. Categories with no detected points are not shown.
-                  </small>
-                </>
-              ) : (
-                <div className="chart-empty-state">No category points in the current assessment.</div>
-              )}
-            </section>
-
-            <section className="surface risk-chart-panel">
-              <div className="section-title-row">
-                <div className="section-icon"><Activity size={17} /></div>
-                <div>
-                  <h2>Explore a financial ratio</h2>
-                  <p>Compare the current value with guide thresholds and, when available, your own baseline.</p>
-                </div>
-              </div>
-              {data.ratio_framework.ratios.length > 0 ? (
-                <>
-                  <label className="field risk-chart-select">
-                    <span>Select ratio</span>
-                    <select value={selectedRatio?.key ?? ""} onChange={(event) => setSelectedRatioKey(event.target.value)}>
-                      {data.ratio_framework.ratios.map((ratio) => (
-                        <option key={ratio.key} value={ratio.key}>{ratio.label}</option>
-                      ))}
-                    </select>
-                  </label>
-                  {selectedRatio?.value !== null && selectedRatio && ratioChartScale ? (
-                    <>
-                      <div className="ratio-chart-value">
-                        <strong>{ratioValue(selectedRatio)}</strong>
-                        <span className={`ratio-status ratio-status-${selectedRatio.status}`}>{ratioStatusLabel(selectedRatio.status)}</span>
-                      </div>
-                      <div
-                        className="ratio-threshold-chart"
-                        role="img"
-                        aria-label={`${selectedRatio.label}: current ${ratioValue(selectedRatio)}, reference ${selectedRatio.benchmark}${selectedRatio.unit}, watch threshold ${selectedRatio.yellow}${selectedRatio.unit}, act threshold ${selectedRatio.red}${selectedRatio.unit}${selectedRatio.comparison_value === null ? "" : `, own baseline ${selectedRatio.comparison_value}${selectedRatio.unit}`}`}
-                      >
-                        {[
-                          { label: "Guide reference", value: Number(selectedRatio.benchmark), className: "ratio-marker-reference" },
-                          { label: "Watch", value: Number(selectedRatio.yellow), className: "ratio-marker-watch" },
-                          { label: "Act", value: Number(selectedRatio.red), className: "ratio-marker-act" },
-                          ...(selectedRatio.comparison_type === "own_baseline" && selectedRatio.comparison_value !== null
-                            ? [{ label: "Own baseline", value: Number(selectedRatio.comparison_value), className: "ratio-marker-own" }]
-                            : []),
-                        ].map((marker) => {
-                          const range = ratioChartScale.maximum - ratioChartScale.minimum;
-                          const position = Math.min(100, Math.max(0, ((marker.value - ratioChartScale.minimum) / range) * 100));
-                          return (
-                            <span
-                              className={`ratio-chart-marker ${marker.className}`}
-                              key={marker.label}
-                              style={{ left: `${position}%` }}
-                              title={`${marker.label}: ${marker.value}${selectedRatio.unit}`}
-                            />
-                          );
-                        })}
-                        {selectedRatio.value !== null ? (
-                          <span
-                            className={`ratio-chart-marker ratio-marker-current ratio-marker-${selectedRatio.status}`}
-                            style={{ left: `${Math.min(100, Math.max(0, ((Number(selectedRatio.value) - ratioChartScale.minimum) / (ratioChartScale.maximum - ratioChartScale.minimum)) * 100))}%` }}
-                            title={`Current: ${ratioValue(selectedRatio)}`}
-                          />
-                        ) : null}
-                      </div>
-                      <div className="ratio-chart-legend">
-                        <span><i className="ratio-marker-current" />Current: {ratioValue(selectedRatio)}</span>
-                        <span><i className="ratio-marker-reference" />Guide: {Number(selectedRatio.benchmark).toFixed(2)}{selectedRatio.unit}</span>
-                        <span><i className="ratio-marker-watch" />Watch: {Number(selectedRatio.yellow).toFixed(2)}{selectedRatio.unit}</span>
-                        <span><i className="ratio-marker-act" />Act: {Number(selectedRatio.red).toFixed(2)}{selectedRatio.unit}</span>
-                        {selectedRatio.comparison_type === "own_baseline" && selectedRatio.comparison_value !== null ? (
-                          <span><i className="ratio-marker-own" />Own avg: {Number(selectedRatio.comparison_value).toFixed(2)}{selectedRatio.unit}</span>
-                        ) : null}
-                      </div>
-                      <small className="risk-chart-note">
-                        Threshold direction: {selectedRatio.direction === "higher" ? "higher values are generally preferable" : "lower values are generally preferable"}.
-                      </small>
-                    </>
-                  ) : (
-                    <div className="chart-empty-state">This ratio is not yet available for the current reporting period.</div>
-                  )}
-                </>
-              ) : (
-                <div className="chart-empty-state">No ratio data is available.</div>
-              )}
-            </section>
-          </div>
-
-          <section className="surface ratio-framework-panel">
-            <div className="section-title-row">
-              <div className="section-icon"><Activity size={17} /></div>
-              <div>
-                <h2>Financial ratio monitoring</h2>
-                <p>
-                  Stage: {data.ratio_framework.completed_months <= 6
-                    ? "onboarding to month 6"
-                    : "month 7 onward"}
-                  {" · "}Primary comparison: {data.ratio_framework.comparison_primary}
-                  {data.ratio_framework.comparison_secondary
-                    ? ` · ${data.ratio_framework.comparison_secondary} retained as reference`
-                    : ""}
-                </p>
-              </div>
-            </div>
-            <p className="ratio-framework-note">
-              {data.ratio_framework.completed_months} complete month(s) since setup. Threshold references are from your supplied FINEXT guide and are not independently validated Cambodia-specific industry benchmarks.
-              {!data.ratio_framework.quarterly_review_available
-                ? " Quarterly review ratios become available after the first three complete months."
-                : ""}
-            </p>
-            <div className="ratio-table-wrap">
-              <table className="ratio-table">
-                <thead>
-                  <tr>
-                    <th scope="col">Ratio</th>
-                    <th scope="col">Actual</th>
-                    <th scope="col">Cadence</th>
-                    <th scope="col">Comparison</th>
-                    <th scope="col">Guide benchmark</th>
-                    <th scope="col">Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.ratio_framework.ratios.map((ratio) => (
-                    <tr key={ratio.key}>
-                      <th scope="row">{ratio.label}</th>
-                      <td>{ratioValue(ratio)}</td>
-                      <td>{ratio.frequency}{ratio.period ? ` · ${ratio.period.slice(0, 7)}` : ""}</td>
-                      <td>
-                        {ratio.comparison_type === "own_baseline" && ratio.comparison_value !== null
-                          ? `Own avg ${Number(ratio.comparison_value).toFixed(2)}${ratio.unit} (${ratio.baseline_periods} periods)`
-                          : ratio.comparison_type === "baseline_building"
-                            ? "Own baseline developing"
-                            : ratio.comparison_type === "industry_reference_while_baseline_builds"
-                              ? `Reference ${Number(ratio.benchmark).toFixed(2)}${ratio.unit} (own baseline developing)`
-                              : `Reference ${Number(ratio.benchmark).toFixed(2)}${ratio.unit}`}
-                      </td>
-                      <td>
-                        {ratio.unit === "%" ? `${Number(ratio.benchmark).toFixed(1)}%` : `${Number(ratio.benchmark).toFixed(2)}${ratio.unit}`}
-                        {" · watch "}
-                        {ratio.unit === "%" ? `${Number(ratio.yellow).toFixed(1)}%` : `${Number(ratio.yellow).toFixed(2)}${ratio.unit}`}
-                        {" · act "}
-                        {ratio.unit === "%" ? `${Number(ratio.red).toFixed(1)}%` : `${Number(ratio.red).toFixed(2)}${ratio.unit}`}
-                      </td>
-                      <td><span className={`ratio-status ratio-status-${ratio.status}`}>{ratioStatusLabel(ratio.status)}</span></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <small className="ratio-framework-note">
-              Interest coverage uses quarterly EBIT ÷ recorded interest expense. DSCR uses quarterly EBITDA ÷ the principal scheduled on each loan's term plus interest, so a missed repayment lowers it.
-            </small>
-          </section>
-
-          {data.debt_assessment ? <DebtPanel debt={data.debt_assessment} /> : null}
-
-          {data.loan_readiness ? (
-            <section className="surface loan-panel">
-              <div className="section-title-row">
-                <div className="section-icon"><ShieldAlert size={17} /></div>
-                <div>
-                  <h2>Financing readiness indicators</h2>
-                  <p>Financing suitability based on debt pressure, liquidity, and repayment capacity.</p>
-                </div>
-              </div>
-              <div className="loan-summary-row">
-                <div>
-                  <span className="eyebrow">READINESS SCORE</span>
-                  <strong>{data.loan_readiness.score}/100</strong>
-                </div>
-                <div>
-                  <span className="eyebrow">READINESS LEVEL</span>
-                  <span className={`status-pill ${readinessTone(data.loan_readiness.readiness_level)}`}>
-                    {data.loan_readiness.readiness_level}
-                  </span>
-                </div>
-              </div>
-              <div
-                className="loan-readiness-chart"
-                role="progressbar"
-                aria-label="Loan readiness score"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={data.loan_readiness.score}
-                aria-valuetext={`${data.loan_readiness.readiness_level} readiness, ${data.loan_readiness.score} out of 100`}
-              >
-                <div className="loan-readiness-track">
-                  <span
-                    className="loan-readiness-marker"
-                    style={{ left: `${Math.min(100, Math.max(0, data.loan_readiness.score))}%` }}
-                  />
-                </div>
-                <div className="loan-readiness-labels">
-                  <span className={data.loan_readiness.readiness_level === "Low" ? "loan-readiness-current" : ""}>Low <small>0–44</small></span>
-                  <span className={data.loan_readiness.readiness_level === "Moderate" ? "loan-readiness-current" : ""}>Moderate <small>45–69</small></span>
-                  <span className={data.loan_readiness.readiness_level === "High" ? "loan-readiness-current" : ""}>High <small>70–100</small></span>
-                </div>
-              </div>
-              <p className="loan-note">{data.loan_readiness.summary}</p>
-              {data.loan_readiness.repayment_capacity ? (
-                <div className="risk-metric-grid">
-                  <div className="surface risk-metric-card">
-                    <span className="eyebrow">Average monthly operating cash flow</span>
-                    <strong>
-                      {data.loan_readiness.repayment_capacity.monthly_cash_generation === null
-                        ? "N/A"
-                        : money(data.loan_readiness.repayment_capacity.monthly_cash_generation)}
-                    </strong>
-                    <small>
-                      {data.loan_readiness.repayment_capacity.months_used >= 3
-                        ? `Latest ${data.loan_readiness.repayment_capacity.months_used} completed months`
-                        : "At least three completed months are needed"}
-                    </small>
-                  </div>
-                </div>
-              ) : null}
-              {data.loan_readiness.key_factors.length > 0 ? (
-                <ul className="loan-factor-list">
-                  {data.loan_readiness.key_factors.map((factor) => (
-                    <li key={factor}>{factor}</li>
-                  ))}
-                </ul>
-              ) : null}
-              <div className="loan-scenario">
-                <div>
-                  <h3 className="risk-subheading">Explore a proposed repayment</h3>
-                  <p className="loan-note">
-                    Compare a proposed monthly payment with recent operating cash flow. This is an educational scenario, not loan approval.
-                  </p>
-                </div>
-                <div className="loan-scenario-inputs">
-                  <label className="field">
-                    <span>Proposed loan amount</span>
-                    <input min="0.01" required step="0.01" type="number" value={proposedAmount} onChange={(event) => setProposedAmount(event.target.value)} />
-                  </label>
-                  <label className="field">
-                    <span>Proposed monthly payment</span>
-                    <input min="0.01" required step="0.01" type="number" value={proposedMonthlyPayment} onChange={(event) => setProposedMonthlyPayment(event.target.value)} />
-                  </label>
-                  <button className="button button-secondary" disabled={scenarioLoading || !proposedAmount || !proposedMonthlyPayment} onClick={assessScenario} type="button">
-                    {scenarioLoading ? "Checking…" : "Check scenario"}
-                  </button>
-                </div>
-                {scenarioError ? <Notice kind="error">{scenarioError}</Notice> : null}
-                {scenario ? (
-                  <div className={`loan-scenario-result ${scenario.assessment === "Strained" ? "scenario-strained" : ""}`}>
-                    <strong>{scenario.available ? scenario.assessment : "More history needed"}</strong>
-                    {scenario.available ? (
-                      <p>
-                        Proposed amount: {money(scenario.proposed_amount)} ·
-                        {" "}average monthly operating cash flow: {money(scenario.monthly_operating_cash_flow)} ·
-                        {" "}remaining after proposed payment: {money(scenario.remaining_monthly_cash_flow)}
-                        {scenario.payment_coverage_ratio !== null && scenario.payment_coverage_ratio !== undefined
-                          ? ` · payment coverage: ${money(scenario.payment_coverage_ratio)}x`
-                          : ""}
-                      </p>
-                    ) : null}
-                    {scenario.available && scenario.debt_after_loan ? (
-                      <p>
-                        <strong>{scenario.debt_after_loan.verdict}.</strong>{" "}
-                        After this loan: debt-to-equity {scenario.debt_after_loan.after.debt_to_equity ?? "—"}× ({zoneWord(scenario.debt_after_loan.zones.debt_to_equity)}),
-                        {" "}debt-to-asset {scenario.debt_after_loan.after.debt_to_asset ?? "—"}% ({zoneWord(scenario.debt_after_loan.zones.debt_to_asset)}),
-                        {" "}debt service coverage {scenario.debt_after_loan.after.debt_service_coverage ?? "—"}× ({zoneWord(scenario.debt_after_loan.zones.debt_service_coverage)}).
-                      </p>
-                    ) : null}
-                    <small>{scenario.message}</small>
-                  </div>
+          <section className="surface risk-attention">
+            <div className="risk-section-head">
+              <h2>What needs attention</h2>
+              <div className="risk-attention-tools">
+                {data.signals.length ? <span className="risk-signal-count">{data.signals.length}</span> : null}
+                {sortedSignals.length > 2 ? (
+                  <>
+                    <button className="icon-button bordered-icon" type="button" aria-label="Previous" disabled={signalScroll.start} onClick={() => scrollSignals(-1)}><ChevronLeft size={16} /></button>
+                    <button className="icon-button bordered-icon" type="button" aria-label="Next" disabled={signalScroll.end} onClick={() => scrollSignals(1)}><ChevronRight size={16} /></button>
+                  </>
                 ) : null}
               </div>
-            </section>
-          ) : null}
-
-          <div className="risk-metric-grid">
-            {metrics.map((metric) => (
-              <div className="surface risk-metric-card" key={metric.label}>
-                <span className="eyebrow">{metric.note}</span>
-                <strong>{metric.value}</strong>
-                <small>{metric.label}</small>
+            </div>
+            {sortedSignals.length > 0 ? (
+              <div
+                ref={signalRowRef}
+                className={sortedSignals.length > 2 ? "risk-signal-scroller" : "risk-signal-grid"}
+                onScroll={updateSignalScroll}
+                tabIndex={sortedSignals.length > 2 ? 0 : undefined}
+                aria-label={sortedSignals.length > 2 ? "Signals, scroll sideways for more" : undefined}
+              >
+                {sortedSignals.map((signal) => <SignalCard key={`${signal.category}-${signal.metric}`} signal={signal} scorePoints={scoredSignals.get(signal)} />)}
               </div>
-            ))}
-          </div>
+            ) : (
+              <p className="risk-signals-clear"><CheckCircle2 size={18} /> {say("All clear. Every metric is within its threshold.")}</p>
+            )}
+          </section>
 
-          <div className="risk-panel-grid">
-            <section className="surface risk-panel">
-              <div className="section-title-row">
-                <div className="section-icon"><Activity size={17} /></div>
-                <div>
-                  <h2>Current risk signals</h2>
-                  <p>
-                    {selectedRiskCategory ? `Filtered to ${selectedRiskCategory}.` : "Detected from the active threshold rules."}
-                    {selectedRiskCategory ? (
-                      <button className="risk-filter-clear" type="button" onClick={() => setSelectedRiskCategory(null)}>Show all</button>
-                    ) : null}
-                  </p>
-                </div>
-              </div>
+          <section className="surface risk-trend-panel">
+            <div className="risk-section-head">
+              <h2>Monthly trends</h2>
+              <small>Completed months only</small>
+            </div>
+            <RecentTrendsChart points={data.monthly_history ?? []} />
+          </section>
 
-              {filteredSignals.length > 0 ? (
-                <div className="risk-signal-list">
-                  {filteredSignals.map((signal) => (
-                    <div className="risk-signal-item" key={`${signal.category}-${signal.metric}`}>
-                      <div className="risk-signal-head">
-                        <strong>{signal.category}</strong>
-                        <span className={`risk-severity risk-${signal.severity}`}>{signal.severity}</span>
-                      </div>
-                      <p>{signal.detected_pattern}</p>
-                      <div className="risk-signal-meta">
-                        <span>{signal.supporting_indicator}</span>
-                        <span>{signal.metric}: {signalValue(signal.metric, signal.value)}</span>
-                      </div>
-                      <small>{signal.explanation}</small>
-                      {signal.suggested_action ? <small><strong>Suggested action:</strong> {signal.suggested_action}</small> : null}
+          <section className="surface risk-explore">
+            <div className="risk-section-head">
+              <h2>Dig deeper</h2>
+            </div>
+            <div className="risk-tabs" role="tablist" aria-label="Detailed analysis">
+              {tabs.map((tab) => (
+                <button
+                  key={tab.key}
+                  id={`risk-tab-${tab.key}`}
+                  className={`risk-tab${activeTab === tab.key ? " risk-tab-active" : ""}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === tab.key}
+                  aria-controls="risk-tab-panel"
+                  onClick={() => setExploreTab(tab.key)}
+                >
+                  {tab.label}
+                  {tab.badge ? <span className={`risk-tab-badge${tab.tone ? ` risk-tab-badge-${tab.tone}` : ""}`}>{tab.badge}</span> : null}
+                </button>
+              ))}
+            </div>
+
+            <div className="risk-tab-panel" id="risk-tab-panel" role="tabpanel" aria-labelledby={`risk-tab-${activeTab}`}>
+              {activeTab === "ratios" ? (() => {
+                const ratios = data.ratio_framework.ratios;
+                const ready = ratios.filter((ratio) => ratio.value !== null && ratio.status !== "unavailable");
+                const waiting = ratios.filter((ratio) => !ready.includes(ratio));
+                const rank: Record<string, number> = { red: 0, yellow: 1, baseline_building: 2, green: 3 };
+                const ordered = [...ready].sort((a, b) => (rank[a.status] ?? 4) - (rank[b.status] ?? 4));
+                const count = (status: string) => ready.filter((ratio) => ratio.status === status).length;
+                const tally = [
+                  { key: "red", label: plain ? "need action" : "act", value: count("red") },
+                  { key: "yellow", label: plain ? "to keep an eye on" : "watch", value: count("yellow") },
+                  { key: "green", label: plain ? "good" : "within range", value: count("green") + count("baseline_building") },
+                  { key: "muted", label: plain ? "waiting for data" : "not yet available", value: waiting.length },
+                ].filter((item) => item.value > 0);
+                return (
+                  <>
+                    <div className="hc-tally">
+                      {tally.map((item) => (
+                        <span className={`hc-tally-item hc-tally-${item.key}`} key={item.key}><strong>{item.value}</strong> {item.label}</span>
+                      ))}
                     </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="empty-state compact-empty">
-                  <div className="empty-icon"><CheckCircle2 size={18} /></div>
-                  <h3>{selectedRiskCategory ? "No signals in this category" : "No active risk signals"}</h3>
-                  <p>{selectedRiskCategory ? "Clear the category filter to see all signals." : "Current metrics remain within the configured thresholds."}</p>
-                </div>
-              )}
-            </section>
+                    {ordered.length ? (
+                      <div className="hc-list">
+                        {ordered.map((ratio) => {
+                          const open = selectedRatioKey === ratio.key;
+                          const format = (value: number) => (plain && ratio.unit === "x" ? fixed(value) : formatRatioNumber(value, ratio.unit));
+                          const own = ratio.comparison_type === "own_baseline" && ratio.comparison_value !== null ? Number(ratio.comparison_value) : null;
+                          const explain = PLAIN_RATIO[ratio.key];
+                          return (
+                            <div className={`hc-row hc-${ratio.status}${open ? " hc-row-open" : ""}`} key={ratio.key}>
+                              <button className="hc-toggle" type="button" aria-expanded={open} onClick={() => setSelectedRatioKey(open ? "" : ratio.key)}>
+                                <span className="hc-name">
+                                  <strong>{termText(ratio.label)}</strong>
+                                  <small>
+                                    {plain && explain
+                                      ? explain(Number(ratio.value))
+                                      : `${plainGuide(ratio, format)}${own !== null ? ` · your average ${format(own)}` : ""}`}
+                                  </small>
+                                </span>
+                                <span className="hc-value">{format(Number(ratio.value))}</span>
+                                <span className={`ratio-status ratio-status-${ratio.status}`}>{plain ? PLAIN_STATUS[ratio.status] : ratioStatusLabel(ratio.status)}</span>
+                                <ChevronDown size={16} className="hc-chevron" />
+                              </button>
+                              {open ? <div className="hc-detail"><RatioGauge ratio={ratio} compact /></div> : null}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="chart-empty-state">Health checks appear after your first complete month.</div>
+                    )}
+                    {waiting.length ? (
+                      <p className="hc-waiting">
+                        <strong>{plain ? "Waiting for more history:" : "Not yet available:"}</strong> {waiting.map((ratio) => termText(ratio.label)).join(" · ")}
+                      </p>
+                    ) : null}
+                    <details className="hc-about">
+                      <summary>About these checks</summary>
+                      <small>
+                        {plain
+                          ? `Based on ${data.ratio_framework.completed_months} complete ${data.ratio_framework.completed_months === 1 ? "month" : "months"} since you started. Healthy levels come from the FINEXT guide, not official Cambodian figures. After six months, each check is also compared with your own usual level.`
+                          : say(`${data.ratio_framework.completed_months} complete month(s) since setup. Thresholds come from the FINEXT guide, not validated Cambodia-specific benchmarks.${!data.ratio_framework.quarterly_review_available ? " Quarterly ratios appear after three complete months." : ""} Interest coverage uses quarterly EBIT ÷ interest expense; DSCR uses quarterly EBITDA ÷ scheduled principal plus interest.`)}
+                      </small>
+                    </details>
+                  </>
+                );
+              })() : null}
 
-            <section className="surface risk-panel">
-              <div className="section-title-row">
-                <div className="section-icon"><AlertTriangle size={17} /></div>
-                <div>
-                  <h2>Risk interpretation</h2>
-                  <p>Guidance based on the current threshold analysis.</p>
-                </div>
-              </div>
+              {activeTab === "borrowing" ? (() => {
+                const debt = data.debt_assessment;
+                const readiness = data.loan_readiness;
+                const canBorrow = debt && (debt.borrowing.recommendation === "can_borrow" || debt.borrowing.recommendation === "caution");
+                const comfortable = debt?.borrowing.capacity.comfortable;
+                const maximum = debt?.borrowing.capacity.maximum;
+                const firstSentence = (text: string) => say(text).split(/(?<=\.)\s/)[0];
+                return (
+                  <>
+                    <div className="bw-answers">
+                      {debt ? (
+                        <div className={`bw-answer bw-${debtStatusTone(debt.over_indebtedness.status)}`}>
+                          <span className="bw-question">{plain ? "Owe too much?" : "Over-indebted?"}</span>
+                          <strong>{say(debt.over_indebtedness.label)}</strong>
+                          {debt.over_indebtedness.reasons[0] ? <small>{say(debt.over_indebtedness.reasons[0])}</small> : null}
+                        </div>
+                      ) : null}
+                      {debt ? (
+                        <div className={`bw-answer bw-${borrowingTone(debt.borrowing.recommendation)}`}>
+                          <span className="bw-question">{plain ? "Can you borrow more?" : "Should it borrow more?"}</span>
+                          <strong>{say(debt.borrowing.label)}</strong>
+                          <small>
+                            {canBorrow && comfortable?.by_term["24"] != null
+                              ? `${plain ? "Safely" : "Comfortably"} up to ${amountOrNA(comfortable.by_term["24"])} over 24 months`
+                              : debt.borrowing.reasons[0] ? say(debt.borrowing.reasons[0]) : null}
+                          </small>
+                        </div>
+                      ) : null}
+                      {readiness ? (
+                        <div className={`bw-answer bw-${readiness.readiness_level === "High" ? "good" : readiness.readiness_level === "Moderate" ? "warning" : "danger"}`}>
+                          <span className="bw-question"><Term>Financing readiness</Term></span>
+                          <strong>{readiness.readiness_level} · {readiness.score}/100</strong>
+                          <span className="bw-meter" aria-hidden="true"><span style={{ width: `${Math.min(100, Math.max(0, readiness.score))}%` }} /></span>
+                          <small>{firstSentence(readiness.summary)}</small>
+                        </div>
+                      ) : null}
+                    </div>
 
-              <div className="risk-rule-list">
-                <div className="risk-rule-item">
-                  <strong>Ratio review cadence</strong>
-                  <span>Current ratio and profitability/efficiency ratios are reviewed monthly. Debt ratios and quarterly coverage are reviewed on a quarterly basis after their history requirements are met.</span>
+                    {canBorrow && comfortable && maximum ? (
+                      <section className="bw-card">
+                        <h3>{plain ? "How much you could borrow" : "Borrowing capacity"}</h3>
+                        <table className="bw-capacity">
+                          <thead>
+                            <tr><th>Repay over</th><th><Term>Comfortable new borrowing</Term></th><th><Term>Maximum new borrowing</Term></th></tr>
+                          </thead>
+                          <tbody>
+                            {(["12", "24", "36"] as const).map((term) => (
+                              <tr key={term}><td>{term} months</td><td>{amountOrNA(comfortable.by_term[term])}</td><td>{amountOrNA(maximum.by_term[term])}</td></tr>
+                            ))}
+                            <tr className="bw-capacity-payment"><td>Monthly repayment</td><td>{amountOrNA(comfortable.additional_monthly_payment)}</td><td>{amountOrNA(maximum.additional_monthly_payment)}</td></tr>
+                          </tbody>
+                        </table>
+                      </section>
+                    ) : null}
+
+                    {readiness ? (
+                      <section className="bw-card">
+                        <h3><Term>Explore a proposed repayment</Term></h3>
+                        <p className="bw-card-intro">{plain ? "See whether a monthly payment fits your recent cash. Not a loan approval." : "Compare a proposed monthly payment with recent operating cash flow. Not a loan approval."}</p>
+                        <div className="loan-scenario-inputs">
+                          <label className="field">
+                            <span><Term>Proposed loan amount</Term></span>
+                            <input min="0.01" required step="0.01" type="number" inputMode="decimal" placeholder="0.00" value={proposedAmount} onChange={(event) => setProposedAmount(event.target.value)} />
+                          </label>
+                          <label className="field">
+                            <span><Term>Proposed monthly payment</Term></span>
+                            <input min="0.01" required step="0.01" type="number" inputMode="decimal" placeholder="0.00" value={proposedMonthlyPayment} onChange={(event) => setProposedMonthlyPayment(event.target.value)} />
+                          </label>
+                          <button className="button button-primary" disabled={scenarioLoading || !proposedAmount || !proposedMonthlyPayment} onClick={assessScenario} type="button">
+                            {scenarioLoading ? "Checking…" : termText("Check scenario")}
+                          </button>
+                        </div>
+                        {scenarioError ? <Notice kind="error">{scenarioError}</Notice> : null}
+                        {scenario ? (
+                          <div className={`bw-result bw-${!scenario.available ? "muted" : scenario.assessment === "Strained" ? "danger" : scenario.assessment === "Caution" ? "warning" : "good"}`}>
+                            <strong>{!scenario.available ? "More history needed" : scenario.assessment === "Within observed cash flow" ? (plain ? "Fits your recent cash" : "Within observed cash flow") : scenario.assessment === "Caution" ? (plain ? "Tight but possible" : "Caution") : (plain ? "Too tight" : "Strained")}</strong>
+                            {scenario.available ? (
+                              <span>{plain ? "Left each month after paying" : "Remaining monthly cash flow"}: <b>{money(scenario.remaining_monthly_cash_flow)}</b> of {money(scenario.monthly_operating_cash_flow)}</span>
+                            ) : null}
+                            {scenario.available && scenario.debt_after_loan ? <small>{say(scenario.debt_after_loan.verdict)}.</small> : <small>{say(scenario.message)}</small>}
+                          </div>
+                        ) : null}
+                      </section>
+                    ) : null}
+
+                    {debt || readiness?.key_factors.length ? (
+                      <details className="bw-details">
+                        <summary>See the details</summary>
+                        {readiness?.key_factors.length ? (
+                          <ul className="loan-factor-list">
+                            {readiness.key_factors.map((factor) => <li key={factor}>{say(factor)}</li>)}
+                          </ul>
+                        ) : null}
+                        {debt ? <DebtDetails debt={debt} /> : null}
+                      </details>
+                    ) : null}
+                  </>
+                );
+              })() : null}
+
+              {activeTab === "method" ? (
+                <div className="risk-rule-list">
+                  <div className="risk-rule-item">
+                    <strong><Term>Ratio review cadence</Term></strong>
+                    <span>{say('Current ratio and profitability/efficiency ratios are reviewed monthly. Debt ratios and quarterly coverage are reviewed on a quarterly basis after their history requirements are met.')}</span>
+                  </div>
+                  <div className="risk-rule-item">
+                    <strong><Term>Cash flow</Term></strong>
+                    <span>{say('Operating cash flow below zero')}</span>
+                  </div>
+                  <div className="risk-rule-item">
+                    <strong><Term>Comparison stage</Term></strong>
+                    <span>{say('Use the guide thresholds during the first six complete months; from month seven, compare with the business’s own prior periods first and retain guide values as secondary context.')}</span>
+                  </div>
+                  <div className="risk-rule-item">
+                    <strong><Term>Working capital</Term></strong>
+                    <span>{say('Working capital below zero')}</span>
+                  </div>
+                  <div className="risk-rule-item">
+                    <strong><Term>Persistent trends</Term></strong>
+                    <span>{say('Revenue, cash, payables, debt, and negative operating cash flow are compared across available completed months.')}</span>
+                  </div>
+                  <div className="risk-rule-item">
+                    <strong><Term>How the score adds up</Term></strong>
+                    <span>{say('Each risk category adds up to 30 points: urgent +30, watch +20, minor +10. Only the strongest signal in each category counts, and data-entry checks add nothing. 20 or more means Needs attention; 60 or more means At risk. It is a rule-based score, not a probability.')}</span>
+                  </div>
                 </div>
-                <div className="risk-rule-item">
-                  <strong>Cash flow</strong>
-                  <span>Operating cash flow below zero</span>
-                </div>
-                <div className="risk-rule-item">
-                  <strong>Comparison stage</strong>
-                  <span>Use the guide thresholds during the first six complete months; from month seven, compare with the business’s own prior periods first and retain guide values as secondary context.</span>
-                </div>
-                <div className="risk-rule-item">
-                  <strong>Working capital</strong>
-                  <span>Working capital below zero</span>
-                </div>
-                <div className="risk-rule-item">
-                  <strong>Persistent trends</strong>
-                  <span>Revenue, cash, payables, debt, and negative operating cash flow are compared across available completed months.</span>
-                </div>
-                <div className="risk-rule-item">
-                  <strong>Overall current risk</strong>
-                  <span>Severity-weighted by distinct categories; the 0–100 score is a transparent heuristic, not a probability.</span>
-                </div>
-              </div>
-            </section>
-          </div>
+              ) : null}
+            </div>
+          </section>
         </>
       ) : null}
     </div>

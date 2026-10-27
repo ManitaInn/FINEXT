@@ -8,6 +8,7 @@ from app.tables.loan import LoanRecord
 from app.tables.opening_position import OpeningPosition
 from app.tables.transaction import Transaction
 from app.services import loan_schedule
+from app.services.request_cache import get_cached
 from app.services.journal import DEBIT_NORMAL_ACCOUNTS
 
 ZERO = Decimal("0")
@@ -18,6 +19,7 @@ DEBT_ACCOUNTS = {
     AccountName.SHORT_TERM_BANK_LOANS,
     AccountName.SHORT_TERM_BORROWINGS,
     AccountName.LONG_TERM_LOANS,
+    AccountName.LEASE_OBLIGATIONS,
 }
 OPERATING_EXPENSE_ACCOUNTS = {
     AccountName.OPERATING_EXPENSE,
@@ -384,6 +386,10 @@ def _scheduled_principal_by_month(db, business_id, transactions, month_keys) -> 
 
 
 def _journal_months(db, business_id, today: date) -> tuple[list[dict], int, dict]:
+    return get_cached(db, ("journal_months", business_id, today), lambda: _load_journal_months(db, business_id, today))
+
+
+def _load_journal_months(db, business_id, today: date) -> tuple[list[dict], int, dict]:
     entries = (
         db.query(JournalEntry.entry_date, JournalLine.account_name, JournalLine.debit, JournalLine.credit)
         .join(JournalLine, JournalLine.journal_entry_id == JournalEntry.id)
@@ -515,25 +521,39 @@ def _quarterly_history(monthly_periods: list[dict]) -> list[dict]:
     return quarters
 
 
+def _baseline_status(definition: dict, value: Decimal, baseline: Decimal) -> str | None:
+    """Status against the business's own recent average, or None when it cannot be compared."""
+    adverse = baseline - value if definition["direction"] == "higher" else value - baseline
+    if baseline == ZERO and definition["unit"] == "%":
+        if adverse > Decimal("20"):
+            return "red"
+        if adverse > Decimal("10"):
+            return "yellow"
+        return "green"
+    if baseline != ZERO:
+        if adverse > abs(baseline) * Decimal("0.20"):
+            return "red"
+        if adverse > abs(baseline) * Decimal("0.10"):
+            return "yellow"
+        return "green"
+    return None
+
+
 def _status(definition: dict, value: Decimal, baseline: Decimal | None, use_baseline: bool) -> str:
-    direction = definition["direction"]
     # Stage 2 compares with own history; the industry benchmark stays as the
     # secondary reference whenever there is not yet enough history for a baseline.
+    guide = _guide_status(definition, value)
     if use_baseline and baseline is not None:
-        adverse = baseline - value if direction == "higher" else value - baseline
-        if baseline == ZERO and definition["unit"] == "%":
-            if adverse > Decimal("20"):
-                return "red"
-            if adverse > Decimal("10"):
-                return "yellow"
-            return "green"
-        if baseline != ZERO:
-            if adverse > abs(baseline) * Decimal("0.20"):
-                return "red"
-            if adverse > abs(baseline) * Decimal("0.10"):
-                return "yellow"
-            return "green"
+        own = _baseline_status(definition, value, baseline)
+        if own is not None:
+            # A drop from an unusually strong level is worth watching, but not acting on
+            # while the value is still healthy by the guide.
+            return "yellow" if own == "red" and guide == "green" else own
+    return guide
 
+
+def _guide_status(definition: dict, value: Decimal) -> str:
+    direction = definition["direction"]
     if direction == "higher":
         if value <= definition["red"]:
             return "red"
@@ -660,6 +680,8 @@ def build_ratio_framework(db, business_id, today: date | None = None) -> dict:
                         if key in {"debt_to_equity_ratio", "debt_to_asset_ratio", "interest_coverage", "dscr"}
                         else "Profitability risk"
                         if key in {"gross_profit_margin", "net_profit_margin", "ebitda_margin"}
+                        else "Sales risk"
+                        if key == "revenue_growth"
                         else "Efficiency risk"
                     ),
                     "severity": "high" if status == "red" else "medium",

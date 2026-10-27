@@ -2,7 +2,7 @@
 
 Team: INN Manita (Backend) · LAI Taiseng (Frontend)
 
-FINEXT is a bookkeeping, inventory and financial-health app for retail SMEs. The frontend is built with React, TypeScript, and Vite; the API uses FastAPI with Supabase (PostgreSQL) as its database, and keeps working on a local copy if Supabase is unreachable.
+FINEXT is a bookkeeping and financial-health app for small businesses. The frontend is built with React, TypeScript, and Vite; the API uses FastAPI with Supabase (PostgreSQL) as its database, and keeps working on a local copy if Supabase is unreachable.
 
 ## Quick Start
 

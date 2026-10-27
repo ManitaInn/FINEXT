@@ -1,12 +1,17 @@
-import { Landmark } from "lucide-react";
-
 import type { DebtAssessment, DebtCheck, DebtZone } from "../lib/api";
+import { Term, usePlainLanguage, usePlainText } from "../lib/wording";
 
 const ZONE_LABEL: Record<DebtZone, string> = {
   green: "Within range",
   yellow: "Watch",
   red: "Act",
   unavailable: "Not available",
+};
+const PLAIN_ZONE_LABEL: Record<DebtZone, string> = {
+  green: "Good",
+  yellow: "Keep an eye on it",
+  red: "Needs action",
+  unavailable: "Not enough data yet",
 };
 const ZONE_TONE: Record<DebtZone, string> = {
   green: "status-good",
@@ -15,7 +20,7 @@ const ZONE_TONE: Record<DebtZone, string> = {
   unavailable: "status-muted",
 };
 
-function money(value: string | number | null | undefined): string {
+export function money(value: string | number | null | undefined): string {
   if (value === null || value === undefined) return "N/A";
   return Number(value).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
@@ -26,89 +31,45 @@ function checkValue(check: DebtCheck): string {
   return `${Number(check.value).toFixed(2)}${check.unit === "%" ? "%" : "×"}`;
 }
 
-function statusTone(status: DebtAssessment["over_indebtedness"]["status"]): string {
-  if (status === "over_indebted") return "status-danger";
-  if (status === "approaching") return "status-warning";
-  return "status-good";
+export function debtStatusTone(status: DebtAssessment["over_indebtedness"]["status"]): string {
+  if (status === "over_indebted") return "danger";
+  if (status === "approaching") return "warning";
+  return "good";
 }
 
-function recommendationTone(recommendation: DebtAssessment["borrowing"]["recommendation"]): string {
-  if (recommendation === "do_not_borrow") return "status-danger";
-  if (recommendation === "caution") return "status-warning";
-  if (recommendation === "can_borrow") return "status-good";
-  return "status-muted";
+export function borrowingTone(recommendation: DebtAssessment["borrowing"]["recommendation"]): string {
+  if (recommendation === "do_not_borrow") return "danger";
+  if (recommendation === "caution") return "warning";
+  if (recommendation === "can_borrow") return "good";
+  return "muted";
 }
 
-/** Over-indebtedness tests and how much more the business could borrow. */
-export default function DebtPanel({ debt }: { debt: DebtAssessment }) {
+/** The debt tests behind the borrowing verdicts, and how they were worked out. */
+export default function DebtDetails({ debt }: { debt: DebtAssessment }) {
   const { over_indebtedness: status, borrowing, basis } = debt;
-  const showCapacity = borrowing.recommendation === "can_borrow" || borrowing.recommendation === "caution";
-  const levels = [
-    { key: "comfortable", title: "Comfortable", hint: "Keeps every debt test at its benchmark", level: borrowing.capacity.comfortable },
-    { key: "maximum", title: "Maximum", hint: "Stops just before any debt test reaches its watch zone", level: borrowing.capacity.maximum },
-  ] as const;
+  const say = usePlainText();
+  const plain = usePlainLanguage();
+  const reasons = [...new Set([...status.reasons, ...borrowing.reasons])];
 
   return (
-    <section className="surface loan-panel debt-panel">
-      <div className="section-title-row">
-        <div className="section-icon"><Landmark size={17} /></div>
-        <div>
-          <h2>Borrowing and debt</h2>
-          <p>Is the business over-indebted, and could it take on another loan?</p>
-        </div>
-      </div>
-
-      <div className="debt-verdicts">
-        <div className="debt-verdict">
-          <span className="eyebrow">OVER-INDEBTEDNESS</span>
-          <span className={`status-pill ${statusTone(status.status)}`}>{status.label}</span>
-          <ul>{status.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>
-        </div>
-        <div className="debt-verdict">
-          <span className="eyebrow">SHOULD IT BORROW MORE?</span>
-          <span className={`status-pill ${recommendationTone(borrowing.recommendation)}`}>{borrowing.label}</span>
-          <ul>{borrowing.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>
-        </div>
-      </div>
-
-      <div className="debt-checks" role="table" aria-label="Over-indebtedness tests">
+    <div className="debt-details">
+      <div className="debt-checks" role="table" aria-label="Debt checks">
         {status.checks.map((check) => (
           <div className="debt-check" role="row" key={check.key}>
-            <span role="cell" className="debt-check-name">{check.label}<small>{check.rule}</small></span>
+            <span role="cell" className="debt-check-name"><Term>{check.label}</Term><small>{say(check.rule)}</small></span>
             <strong role="cell">{checkValue(check)}</strong>
-            <span role="cell"><span className={`status-pill ${ZONE_TONE[check.status]}`}>{ZONE_LABEL[check.status]}</span></span>
+            <span role="cell"><span className={`status-pill ${ZONE_TONE[check.status]}`}>{plain ? PLAIN_ZONE_LABEL[check.status] : ZONE_LABEL[check.status]}</span></span>
           </div>
         ))}
       </div>
-
-      {showCapacity ? (
-        <div className="debt-capacity">
-          {levels.map(({ key, title, hint, level }) => (
-            <div className="debt-capacity-card" key={key}>
-              <span className="eyebrow">{title.toUpperCase()} NEW BORROWING</span>
-              <small>{hint}</small>
-              <dl>
-                <div><dt>Extra monthly repayment</dt><dd>{money(level.additional_monthly_payment)}</dd></div>
-                <div><dt>Extra debt in total</dt><dd>{money(level.additional_debt)}</dd></div>
-              </dl>
-              <table>
-                <thead><tr><th>Loan term</th><th>Largest loan</th></tr></thead>
-                <tbody>
-                  {(["12", "24", "36"] as const).map((term) => (
-                    <tr key={term}><td>{term} months</td><td>{money(level.by_term[term])}</td></tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ))}
-        </div>
+      {reasons.length ? (
+        <ul className="loan-factor-list">
+          {reasons.map((reason) => <li key={reason}>{say(reason)}</li>)}
+        </ul>
       ) : null}
-
       <p className="loan-note">
-        Based on the latest {basis.months_used} complete months: cash earnings (EBITDA) of {money(basis.monthly_ebitda)} a month
-        against {money(basis.monthly_debt_service)} a month of scheduled loan repayments and interest; loans of {money(basis.debt)} against
-        assets of {money(basis.total_assets)}. {debt.note}
+        {say(`Based on the latest ${basis.months_used} complete months: cash earnings (EBITDA) of ${money(basis.monthly_ebitda)} a month against ${money(basis.monthly_debt_service)} a month of scheduled loan repayments and interest; loans of ${money(basis.debt)} against assets of ${money(basis.total_assets)}. ${debt.note ?? ""}`)}
       </p>
-    </section>
+    </div>
   );
 }

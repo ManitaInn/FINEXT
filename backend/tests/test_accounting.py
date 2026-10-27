@@ -104,6 +104,9 @@ CASES = [
     ("Finance licences", dict(transaction_type="fees_licences"), {A.LICENCES_EXPENSE: 100, A.CASH: -100}),
     ("Finance other cost", dict(transaction_type="other_cost", description="Insurance"), {A.OTHER_EXPENSE: 100, A.CASH: -100}),
     ("Finance stock materials", dict(transaction_type="stock_materials", item_name="Rice", quantity="10"), {A.INVENTORY: 100, A.CASH: -100}),
+    ("Finance goods for resale", dict(transaction_type="goods_for_resale"), {A.COGS: 100, A.CASH: -100}),
+    ("Finance goods for resale on credit", dict(transaction_type="goods_for_resale", amount_paid="0", party_name="Wholesaler"),
+     {A.COGS: 100, A.ACCOUNTS_PAYABLE: 100}),
     ("Finance equipment", dict(transaction_type="equipment_purchase", asset_name="Van", useful_life_years=5), {A.FIXED_ASSETS: 100, A.CASH: -100}),
     ("Finance bank loan", dict(transaction_type="loan_received", lender="Bank", lender_type="bank_mfi", term_months=12), {A.SHORT_TERM_BANK_LOANS: 100, A.CASH: 100}),
     ("Finance long-term loan", dict(transaction_type="loan_received", lender="Family", lender_type="family_informal", term_months=24), {A.LONG_TERM_LOANS: 100, A.CASH: 100}),
@@ -725,13 +728,18 @@ def test_balances_are_seeded_from_the_opening_position():
     )
     rows = ensure_balances(FakeSession(position), uuid.uuid4())
     for account, value in values.items():
+        if account == A.INVENTORY:
+            continue
         assert rows[account.value].balance == D(value), account.value
+    # Starting stock is counted as cost of goods on the first day, not kept as stock.
+    assert rows[A.INVENTORY.value].balance == D(0)
+    assert rows[A.COGS.value].balance == D(300)
     assert rows[A.OWNER_CAPITAL.value].balance == D(1500)  # assets 2000 - liabilities 500
     assert check_equation({k: r.balance for k, r in rows.items()})
 
 
 def test_opening_position_rejects_inconsistent_equity():
-    with pytest.raises(ValidationError, match=r"assets = liabilities \+ owners_equity"):
+    with pytest.raises(ValidationError, match=r"opening amounts must balance"):
         OpeningPositionCreate(
             entry_method="historical",
             cash="100",
@@ -758,3 +766,102 @@ def test_balances_start_at_zero_without_an_opening_position():
     rows = ensure_balances(FakeSession(None), uuid.uuid4())
     assert all(r.balance == 0 for r in rows.values())
     assert len(rows) == len(list(A))
+
+def test_derived_opening_capital_adds_back_drawings():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from app.api.business_routes import save_opening_position
+    from app.database import Base
+    from app.tables.business import Business
+
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(bind=engine)
+    db = sessionmaker(bind=engine, autoflush=False, autocommit=False)()
+    business = Business(
+        business_name="Mid-year start",
+        owner_name="Owner",
+        contact="midyear@example.com",
+        business_type="retail",
+        location="Test",
+        registration_status="unregistered",
+        years_of_operation=1,
+    )
+    db.add(business)
+    db.flush()
+    try:
+        saved = save_opening_position(
+            db,
+            business.id,
+            OpeningPositionCreate(
+                entry_method="historical",
+                as_of_date=date(2026, 6, 30),
+                cash="1000",
+                revenue="600",
+                rent_expense="100",
+                owner_drawings="200",
+            ),
+        )
+        # 1000 assets = capital + (600 - 100) profit - 200 drawings  ->  capital 700
+        assert saved.owners_equity == D(700)
+        assert check_equation(accounting.get_balances(db, business.id))
+    finally:
+        db.close()
+
+
+def test_opening_retained_earnings_may_be_negative():
+    position = OpeningPositionCreate(
+        entry_method="historical",
+        cash="100",
+        retained_earnings="-50",
+        owners_equity="150",
+    )
+    assert position.retained_earnings == D(-50)
+
+
+def test_goods_for_resale_are_cost_when_bought_and_sales_need_no_cost():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from app.api.business_routes import save_opening_position
+    from app.api.transaction_routes import create_transaction
+    from app.database import Base
+    from app.services.financial_statements import build_income_statement
+    from app.tables.business import Business
+
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(bind=engine)
+    db = sessionmaker(bind=engine, autoflush=False, autocommit=False)()
+    business = Business(
+        business_name="Corner shop",
+        owner_name="Owner",
+        contact="shop@example.com",
+        business_type="retail",
+        location="Test",
+        registration_status="unregistered",
+        years_of_operation=1,
+    )
+    db.add(business)
+    db.flush()
+    try:
+        save_opening_position(
+            db, business.id,
+            OpeningPositionCreate(entry_method="start_fresh", as_of_date=date(2026, 1, 1), cash="500"),
+        )
+        db.commit()
+        create_transaction(business.id, TransactionCreate(
+            transaction_date=date(2026, 2, 1), transaction_type="goods_for_resale",
+            amount="12", payment_method="cash",
+        ), db, business)
+        sale = create_transaction(business.id, TransactionCreate(
+            transaction_date=date(2026, 2, 2), transaction_type="product_sale",
+            amount="20", payment_method="cash",
+        ), db, business)
+
+        assert sale.cost is None  # the cost was already counted when the goods were bought
+        income = build_income_statement(db, business.id)
+        assert income["cost_of_goods_sold"] == D(12)
+        assert income["gross_profit"] == D(8)
+        assert accounting.get_balances(db, business.id)[A.INVENTORY.value] == D(0)
+    finally:
+        db.close()
