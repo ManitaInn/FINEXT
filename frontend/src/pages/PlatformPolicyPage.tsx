@@ -27,9 +27,9 @@ const POLICY_GROUPS: PolicyGroup[] = [
     icon: Database,
   },
   {
-    title: "Risk & AI",
-    description: "How to interpret financial health, readiness, and forecast results.",
-    sectionTitles: ["Risk and loan-readiness decisions", "AI use and oversight"],
+    title: "Risk & readiness",
+    description: "How to interpret financial health and readiness results.",
+    sectionTitles: ["Risk and financing-readiness indicators"],
     icon: Activity,
   },
   {
@@ -63,7 +63,7 @@ export default function PlatformPolicyPage({ onBack, backLabel = "Back to overvi
         <PageHeading
           eyebrow="FINEXT / GOVERNANCE"
           title="Platform policy"
-          description="Core safeguards and responsibilities across FINEXT’s financial and AI features."
+          description="Core safeguards and responsibilities across FINEXT’s financial features."
         />
       </div>
       {error ? <Notice kind="error">{error}</Notice> : null}

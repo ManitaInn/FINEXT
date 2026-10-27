@@ -9,7 +9,13 @@ from app.dependencies import get_current_session, get_current_user
 from app.models.auth import AuthSession, BusinessMembership, User
 from app.models.business import Business
 from app.models.opening_position import OpeningPosition
-from app.schemas.auth import AuthContextOut, AuthResponse, LoginRequest, SignupRequest, UserOut
+from app.schemas.auth import (
+    AuthContextOut,
+    AuthResponse,
+    LoginRequest,
+    SignupRequest,
+    UserOut,
+)
 from app.schemas.business import BusinessOut
 from app.security import (
     SESSION_DURATION,

@@ -8,7 +8,7 @@ type GlossaryCategory =
   | "Statements & profit"
   | "Inventory"
   | "Financial health & risk"
-  | "AI & loan readiness";
+  | "Loan readiness";
 
 interface GlossaryEntry {
   term: string;
@@ -26,7 +26,7 @@ const CATEGORIES: GlossaryCategory[] = [
   "Statements & profit",
   "Inventory",
   "Financial health & risk",
-  "AI & loan readiness",
+  "Loan readiness",
 ];
 
 const TERMS: GlossaryEntry[] = [
@@ -84,23 +84,17 @@ const TERMS: GlossaryEntry[] = [
   { term: "Debt-to-equity ratio", category: "Financial health & risk", definition: "A comparison of amounts owed with owner's equity. FINEXT divides total liabilities, including payables and loans, by equity; it does not use loan balances alone." },
   { term: "Debt-to-assets ratio", category: "Financial health & risk", definition: "The share of assets matched by liabilities. FINEXT divides total liabilities by total assets." },
   { term: "Risk signal", category: "Financial health & risk", definition: "A notice that a metric has crossed a threshold set in FINEXT's rules. It highlights something to review; it is not a diagnosis or lending decision." },
-  { term: "Threshold", category: "Financial health & risk", definition: "A comparison point used by a rule. For example, FINEXT can flag a current ratio below 1.0 because current liabilities then exceed current assets." },
+  { term: "Threshold", category: "Financial health & risk", definition: "A comparison point used by a rule. FINEXT can flag a current ratio below 1.0 because current liabilities then exceed current assets; if current liabilities are zero, the ratio is shown as not applicable." },
   { term: "Severity", category: "Financial health & risk", definition: "A low, medium, or high label showing how strongly a risk rule was triggered. It describes the signal, not the certainty of an outcome." },
   { term: "Health status", category: "Financial health & risk", definition: "FINEXT's overall rule-based label: Healthy, Needs Attention, or At Risk. It is based on available records and does not guarantee future performance." },
 
-  { term: "AI forecast", category: "AI & loan readiness", definition: "A model-generated estimate of a financial-health label using the available financial metrics. It supplements the rule-based analysis and can be wrong." },
-  { term: "Confidence", category: "AI & loan readiness", definition: "How strongly the model favored its selected label among its output classes. It is not the probability that a loan will be repaid or approved." },
-  { term: "Training samples", category: "AI & loan readiness", definition: "Examples used to fit the prediction model. When business history is insufficient, FINEXT uses a small built-in baseline set instead." },
-  { term: "Fallback mode", category: "AI & loan readiness", definition: "A status meaning the AI could not use enough suitable history or was unavailable. The rule-based financial analysis remains the primary reference." },
-  { term: "Loan readiness", category: "AI & loan readiness", definition: "An indicative profile based on FINEXT's financial rules. It is not a credit decision, loan offer, guarantee, or promise of approval." },
-  { term: "Readiness score", category: "AI & loan readiness", definition: "A 0–100 rule-based score that subtracts points when selected financial thresholds are missed. It is a product indicator, not a lender's credit score." },
-  { term: "Readiness status", category: "AI & loan readiness", definition: "FINEXT's Eligible, Borderline, or Not Ready label based on the readiness score. These labels do not constitute an actual loan approval or decline." },
-  { term: "Decision", category: "AI & loan readiness", definition: "The dashboard's Approved, Review, or Declined label derived from the readiness rules. Only an authorized lender can make a real lending decision." },
-  { term: "Repayment capacity", category: "AI & loan readiness", definition: "An estimate of whether recorded cash generation may support loan payments. It depends on the data and simplified assumptions used by FINEXT." },
-  { term: "Debt service coverage ratio (DSCR)", category: "AI & loan readiness", definition: "A comparison intended to show cash available relative to debt payments. FINEXT's current estimate divides operating cash flow by 35% of current liabilities, so it is a prototype indicator and may differ from lender-standard DSCR calculations." },
-  { term: "Monthly cash generation", category: "AI & loan readiness", definition: "FINEXT's estimate of monthly cash generation: positive operating cash flow divided by 12. It is based on the current recorded period, not a forecast of guaranteed monthly cash." },
-  { term: "Recommended limit", category: "AI & loan readiness", definition: "An indicative amount calculated as six times the estimated monthly cash generation. It is not a loan offer or an amount a lender has agreed to provide." },
-  { term: "Human review", category: "AI & loan readiness", definition: "A qualified person checks the source records, context, and applicable lending criteria before any consequential lending decision. A FINEXT score should not replace that review." },
+  { term: "Loan readiness", category: "Loan readiness", definition: "An indicative profile based on FINEXT's financial rules. It is not a credit decision, loan offer, guarantee, or promise of approval." },
+  { term: "Readiness score", category: "Loan readiness", definition: "A 0–100 rule-based score that subtracts points when selected financial thresholds are missed. It is a product indicator, not a lender's credit score." },
+  { term: "Readiness level", category: "Loan readiness", definition: "FINEXT's High, Moderate, or Low indicator based on the readiness score. It is not a loan approval, decline, or other lending decision." },
+  { term: "Repayment capacity", category: "Loan readiness", definition: "An estimate of whether recorded cash generation may support loan payments. It depends on the data and simplified assumptions used by FINEXT." },
+  { term: "Monthly operating cash flow", category: "Loan readiness", definition: "FINEXT's average recorded operating cash flow per month over up to the latest six completed months. It is historical, can be negative, and is not guaranteed future cash." },
+  { term: "Loan repayment scenario", category: "Loan readiness", definition: "An illustrative comparison between a proposed monthly payment and recent operating cash flow. Existing scheduled debt payments, loan terms, fees, and lender criteria may not be represented, so this is not an approval or lending limit." },
+  { term: "Human review", category: "Loan readiness", definition: "A qualified person checks the source records, context, and applicable lending criteria before any consequential lending decision. A FINEXT score should not replace that review." },
 ];
 
 const ALL_CATEGORIES = "All categories";

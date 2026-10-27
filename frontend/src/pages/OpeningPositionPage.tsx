@@ -3,7 +3,6 @@ import { ArrowRight, LoaderCircle, Plus, RotateCcw, Trash2 } from "lucide-react"
 
 import { api, type OpeningInventoryItem, type OpeningPosition, type OpeningPositionCreate, type PartyOpeningBalance, type UUID } from "../lib/api";
 import { describeError } from "../lib/errors";
-import ImportWizard from "../components/ImportWizard";
 import Notice from "../components/Notice";
 import PageHeading from "../components/PageHeading";
 import LoadingState from "../components/LoadingState";
@@ -18,11 +17,22 @@ const BALANCE_FIELDS: { key: keyof OpeningPositionCreate; label: string; group: 
   { key: "bank_balance", label: "Bank balance", group: "Current assets" },
   { key: "mobile_wallet_balance", label: "Mobile wallet", group: "Current assets" },
   { key: "inventory", label: "Inventory value", group: "Current assets" },
+  { key: "prepaid_expenses", label: "Prepaid expenses", group: "Current assets" },
   { key: "accounts_receivable", label: "Accounts receivable", group: "Current assets" },
   { key: "fixed_assets", label: "Fixed assets", group: "Long-term assets" },
-  { key: "outstanding_loans", label: "Outstanding loans", group: "Liabilities" },
+  { key: "accumulated_depreciation", label: "Accumulated depreciation", group: "Long-term assets" },
+  { key: "other_long_term_assets", label: "Other long-term assets", group: "Long-term assets" },
+  { key: "outstanding_loans", label: "Other / unclassified loans", group: "Liabilities" },
+  { key: "short_term_bank_loans", label: "Short-term bank / MFI loans", group: "Liabilities" },
+  { key: "short_term_borrowings", label: "Short-term informal borrowings", group: "Liabilities" },
+  { key: "long_term_loans", label: "Long-term loans", group: "Liabilities" },
+  { key: "lease_obligations", label: "Lease obligations", group: "Liabilities" },
   { key: "accounts_payable", label: "Accounts payable", group: "Liabilities" },
-  { key: "owners_equity", label: "Owner equity", group: "Equity" },
+  { key: "customer_deposits", label: "Customer deposits held", group: "Liabilities" },
+  { key: "accrued_expenses", label: "Accrued expenses", group: "Liabilities" },
+  { key: "taxes_payable", label: "Taxes payable", group: "Liabilities" },
+  { key: "owners_equity", label: "Owner capital", group: "Equity" },
+  { key: "retained_earnings", label: "Retained earnings", group: "Equity" },
 ];
 
 // Start Fresh only collects money the business holds today.
@@ -42,11 +52,11 @@ function newInventoryItem(): OpeningInventoryItem {
 }
 
 export default function OpeningPositionPage({ businessId, onComplete }: OpeningPositionPageProps) {
-  const [mode, setMode] = useState<"manual" | "import">("manual");
   const [entryMethod, setEntryMethod] = useState<OpeningPositionCreate["entry_method"]>("start_fresh");
   const [asOfDate, setAsOfDate] = useState("");
   const [values, setValues] = useState<Record<string, string>>({});
   const [customers, setCustomers] = useState<PartyOpeningBalance[]>([]);
+  const [customerDeposits, setCustomerDeposits] = useState<PartyOpeningBalance[]>([]);
   const [suppliers, setSuppliers] = useState<PartyOpeningBalance[]>([]);
   const [openingInventoryItems, setOpeningInventoryItems] = useState<OpeningInventoryItem[]>([]);
   const [saved, setSaved] = useState<OpeningPosition | null>(null);
@@ -103,6 +113,7 @@ export default function OpeningPositionPage({ businessId, onComplete }: OpeningP
     }
     if (!isFresh) {
       payload.customer_receivables = customers.filter((item) => item.party_name.trim() && item.amount !== "");
+      payload.customer_deposit_balances = customerDeposits.filter((item) => item.party_name.trim() && item.amount !== "");
       payload.supplier_payables = suppliers.filter((item) => item.party_name.trim() && item.amount !== "");
       payload.opening_inventory_items = populatedInventoryItems;
       if (hasOpeningInventoryTotal) payload.inventory = openingInventoryTotal;
@@ -133,13 +144,7 @@ export default function OpeningPositionPage({ businessId, onComplete }: OpeningP
           <p className="muted-copy">Opening positions are immutable through this form. To correct one, contact the backend administrator.</p>
         </section>
       ) : (
-        <>
-          <div className="segmented-control" role="tablist" aria-label="Opening position entry method">
-            <button type="button" role="tab" aria-selected={mode === "manual"} className={mode === "manual" ? "segment-active" : ""} onClick={() => setMode("manual")}>Enter balances</button>
-            <button type="button" role="tab" aria-selected={mode === "import"} className={mode === "import" ? "segment-active" : ""} onClick={() => setMode("import")}>Upload a sheet</button>
-          </div>
-          {mode === "manual" ? (
-            <form onSubmit={saveOpening} className="page-stack compact-stack">
+        <form onSubmit={saveOpening} className="page-stack compact-stack">
               <section className="surface form-surface">
                 <div className="choice-grid">
                   {(Object.keys(ENTRY_COPY) as (keyof typeof ENTRY_COPY)[]).map((method) => (
@@ -187,6 +192,13 @@ export default function OpeningPositionPage({ businessId, onComplete }: OpeningP
                   </section>
 
                   <section className="surface form-surface">
+                    <div className="section-title-row"><div><h2>Customer deposits held</h2><p>Allocate deposits received in advance to the customers who paid them.</p></div><button className="icon-button bordered-icon" type="button" aria-label="Add customer deposit" onClick={() => setCustomerDeposits((current) => [...current, newParty()])}><Plus size={17} /></button></div>
+                    {customerDeposits.length ? customerDeposits.map((item, index) => (
+                      <div className="party-row" key={`customer-deposit-${index}`}><label className="field"><span>Customer</span><input value={item.party_name} onChange={(event) => setParty(setCustomerDeposits, customerDeposits, index, "party_name", event.target.value)} placeholder="Customer name" /></label><label className="field"><span>Deposit held</span><input min="0" step="0.01" type="number" value={item.amount} onChange={(event) => setParty(setCustomerDeposits, customerDeposits, index, "amount", event.target.value)} placeholder="0.00" /></label><button className="icon-button danger-icon" type="button" aria-label="Remove customer deposit" onClick={() => setCustomerDeposits((current) => current.filter((_, i) => i !== index))}><Trash2 size={16} /></button></div>
+                    )) : <p className="inline-empty">No customer deposit allocations added.</p>}
+                  </section>
+
+                  <section className="surface form-surface">
                     <div className="section-title-row"><div><h2>Outstanding supplier balances</h2><p>Allocate the payables total to individual suppliers.</p></div><button className="icon-button bordered-icon" type="button" aria-label="Add supplier balance" onClick={() => setSuppliers((current) => [...current, newParty()])}><Plus size={17} /></button></div>
                     {suppliers.length ? suppliers.map((item, index) => (
                       <div className="party-row" key={`supplier-${index}`}><label className="field"><span>Supplier</span><input value={item.party_name} onChange={(event) => setParty(setSuppliers, suppliers, index, "party_name", event.target.value)} placeholder="Supplier name" /></label><label className="field"><span>Amount due</span><input min="0" step="0.01" type="number" value={item.amount} onChange={(event) => setParty(setSuppliers, suppliers, index, "amount", event.target.value)} placeholder="0.00" /></label><button className="icon-button danger-icon" type="button" aria-label="Remove supplier" onClick={() => setSuppliers((current) => current.filter((_, i) => i !== index))}><Trash2 size={16} /></button></div>
@@ -194,10 +206,8 @@ export default function OpeningPositionPage({ businessId, onComplete }: OpeningP
                   </section>
                 </>
               )}
-              <div className="form-actions"><button className="button button-primary" type="submit" disabled={busy}>{busy ? <LoaderCircle className="spin" size={16} /> : <ArrowRight size={16} />} Save opening position</button></div>
-            </form>
-          ) : <ImportWizard kind="opening" businessId={businessId} onComplete={onComplete} />}
-        </>
+          <div className="form-actions"><button className="button button-primary" type="submit" disabled={busy}>{busy ? <LoaderCircle className="spin" size={16} /> : <ArrowRight size={16} />} Save opening position</button></div>
+        </form>
       )}
       {error ? <Notice kind="error">{error}</Notice> : null}
       {success ? <Notice kind="success">{success}</Notice> : null}

@@ -1,4 +1,5 @@
 import io
+from contextlib import nullcontext
 
 import pytest
 from fastapi import FastAPI
@@ -142,6 +143,9 @@ def test_multipart_preview_endpoints_return_column_suggestions():
         def get(self, model, key):
             return object()
 
+        def begin_nested(self):
+            return nullcontext()
+
     app = FastAPI()
     app.include_router(import_router)
     app.dependency_overrides[get_db] = lambda: FakeDB()
@@ -170,8 +174,23 @@ def test_transaction_import_confirmation_rolls_back_when_one_row_fails(monkeypat
         committed = False
         rolled_back = False
 
+        def begin_nested(self):
+            return nullcontext()
+
         def get(self, model, key):
             return object()
+
+        def query(self, _model):
+            return self
+
+        def filter(self, *_args):
+            return self
+
+        def order_by(self, *_args):
+            return self
+
+        def first(self):
+            return None
 
         def add(self, row):
             pass
@@ -193,6 +212,7 @@ def test_transaction_import_confirmation_rolls_back_when_one_row_fails(monkeypat
 
     monkeypatch.setattr(import_routes, "validate_transaction", validate)
     monkeypatch.setattr(import_routes, "apply_transaction", lambda *_args: None)
+    monkeypatch.setattr(import_routes, "record_journal_entry", lambda *_args, **_kwargs: None)
     app = FastAPI()
     app.include_router(import_router)
     app.dependency_overrides[get_db] = lambda: db

@@ -4,6 +4,25 @@ export type DecimalValue = string | number;
 
 export type PaymentMethod = "cash" | "bank" | "mobile_wallet";
 export type TransactionType =
+  | "product_sale"
+  | "customer_deposit"
+  | "deposit_application"
+  | "sales_return"
+  | "supplier_return"
+  | "other_income"
+  | "rent"
+  | "wages"
+  | "utilities"
+  | "transport"
+  | "marketing"
+  | "repairs"
+  | "fees_licences"
+  | "other_cost"
+  | "stock_materials"
+  | "equipment_purchase"
+  | "income_tax"
+  | "owner_drawings"
+  | "owner_capital"
   | "sale"
   | "customer_payment"
   | "operating_expense"
@@ -23,15 +42,33 @@ export interface BusinessCreate {
   owner_name: string;
   contact: string;
   business_type: string;
+  business_sub_type?: string | null;
   location: string;
   registration_status?: "registered" | "unregistered";
   registration_number?: string | null;
   years_of_operation: number;
   main_products_services?: string | null;
+  currency?: string;
 }
 
-export interface Business extends BusinessCreate {
+export interface Business extends Omit<BusinessCreate, "currency"> {
   id: UUID;
+  currency: string;
+}
+
+export interface BusinessWorkspace extends Business {
+  has_opening_position: boolean;
+}
+
+export type BusinessDocumentType = "certificate_of_incorporation" | "patent_tax_certificate";
+
+export interface BusinessDocument {
+  document_type: BusinessDocumentType;
+  filename: string;
+  content_type: "application/pdf" | "image/jpeg" | "image/png";
+  size_bytes: number;
+  uploaded_at: string | null;
+  updated_at: string | null;
 }
 
 export interface AuthUser {
@@ -78,10 +115,22 @@ export interface OpeningPositionCreate {
   inventory?: DecimalInput | null;
   accounts_receivable?: DecimalInput | null;
   fixed_assets?: DecimalInput | null;
+  accumulated_depreciation?: DecimalInput | null;
+  other_long_term_assets?: DecimalInput | null;
+  prepaid_expenses?: DecimalInput | null;
   outstanding_loans?: DecimalInput | null;
+  short_term_bank_loans?: DecimalInput | null;
+  short_term_borrowings?: DecimalInput | null;
+  long_term_loans?: DecimalInput | null;
+  lease_obligations?: DecimalInput | null;
   accounts_payable?: DecimalInput | null;
+  customer_deposits?: DecimalInput | null;
+  accrued_expenses?: DecimalInput | null;
+  taxes_payable?: DecimalInput | null;
+  retained_earnings?: DecimalInput | null;
   owners_equity?: DecimalInput | null;
   customer_receivables?: PartyOpeningBalance[];
+  customer_deposit_balances?: PartyOpeningBalance[];
   supplier_payables?: PartyOpeningBalance[];
   opening_inventory_items?: OpeningInventoryItem[];
 }
@@ -102,6 +151,15 @@ export interface TransactionCreate {
   quantity?: DecimalInput | null;
   party_name?: string | null;
   description?: string | null;
+  cost?: DecimalInput | null;
+  asset_name?: string | null;
+  useful_life_years?: number | null;
+  lender?: string | null;
+  lender_type?: "bank_mfi" | "family_informal" | null;
+  term_months?: number | null;
+  interest_amount?: DecimalInput | null;
+  loan_id?: number | null;
+  return_of_transaction_id?: number | null;
 }
 
 export interface Transaction extends TransactionCreate {
@@ -110,7 +168,90 @@ export interface Transaction extends TransactionCreate {
   amount: DecimalValue;
   amount_paid: DecimalValue | null;
   quantity: DecimalValue | null;
+  linked_transaction_id?: number | null;
+  return_of_transaction_id?: number | null;
+  reversal_of_id?: number | null;
+  current_portion_amount?: DecimalValue | null;
   created_at: string | null;
+}
+
+export interface SettlementRequest {
+  amount?: DecimalInput | null;
+  payment_method?: PaymentMethod | null;
+  transaction_date?: string | null;
+}
+
+export interface LoanRecord {
+  id: number;
+  lender: string;
+  lender_type: "bank_mfi" | "family_informal" | null;
+  term_months: number | null;
+  account_name: string;
+  principal: DecimalValue;
+  outstanding_balance: DecimalValue;
+  current_portion?: DecimalValue;
+  start_date: string;
+}
+
+export type MonthEndExpenseAccount =
+  | "operating_expense"
+  | "rent_expense"
+  | "wages_expense"
+  | "utilities_expense"
+  | "internet_phone_expense"
+  | "transport_expense"
+  | "marketing_expense"
+  | "repairs_expense"
+  | "insurance_expense"
+  | "depreciation_expense"
+  | "bank_fees_expense"
+  | "licences_expense"
+  | "other_expense"
+  | "interest_expense"
+  | "income_tax_expense";
+
+export interface MonthEndExpenseAdjustment {
+  account: MonthEndExpenseAccount;
+  amount: DecimalInput;
+  description: string;
+}
+
+export interface MonthEndCloseRequest {
+  period: string;
+  accruals: MonthEndExpenseAdjustment[];
+  prepaid_releases: MonthEndExpenseAdjustment[];
+  stock_counts: Array<{ item_name: string; actual_quantity: DecimalInput }>;
+}
+
+export interface MonthEndPreview {
+  period: string;
+  close_date: string;
+  depreciation: Array<{ asset_id: number; asset_name: string; months: number; amount: DecimalValue }>;
+  accruals: MonthEndExpenseAdjustment[];
+  prepaid_releases: MonthEndExpenseAdjustment[];
+  stock_count_adjustments: Array<{
+    item_name: string;
+    recorded_quantity: DecimalValue;
+    actual_quantity: DecimalValue;
+    quantity_delta: DecimalValue;
+    value_delta: DecimalValue;
+  }>;
+  loan_reclassifications: Array<{
+    loan_id: number;
+    lender: string;
+    from_account: string;
+    to_account: string;
+    amount: DecimalValue;
+    current_portion_after: DecimalValue;
+  }>;
+  loan_reclassifications_skipped: Array<{ loan_id: number; lender: string; reason: string }>;
+  journal_lines: Array<{ account: string; change: DecimalValue }>;
+}
+
+export interface MonthEndClose {
+  period: string;
+  closed_at: string;
+  journal_entry_id: number | null;
 }
 
 export interface InventoryItemCreate {
@@ -139,10 +280,15 @@ export interface AccountBalances {
 
 export interface IncomeStatement {
   revenue: DecimalValue;
+  sales_revenue: DecimalValue;
+  sales_returns: DecimalValue;
   cost_of_goods_sold: DecimalValue;
   gross_profit: DecimalValue;
   operating_expenses: DecimalValue;
+  operating_profit: DecimalValue;
+  other_income: DecimalValue;
   interest_expense: DecimalValue;
+  income_tax_expense: DecimalValue;
   net_income: DecimalValue;
 }
 
@@ -166,6 +312,44 @@ export interface CashFlowStatement {
   net_cash_change: DecimalValue;
 }
 
+export interface ComparativeStatementValues {
+  [key: string]: DecimalValue | null;
+}
+
+export interface ComparativeCashFlowCategory {
+  [key: string]: DecimalValue;
+}
+
+export interface ComparativeFinancialStatements {
+  business: {
+    business_name: string;
+    currency: string;
+  };
+  periods: {
+    current_start: string;
+    current_end: string;
+    prior_start: string;
+    prior_end: string;
+  };
+  income_statement: {
+    current: ComparativeStatementValues;
+    prior: ComparativeStatementValues;
+  };
+  balance_sheet: {
+    current: ComparativeStatementValues;
+    prior: ComparativeStatementValues;
+  };
+  cash_flow_statement: {
+    operating_activities: ComparativeCashFlowCategory;
+    investing_activities: ComparativeCashFlowCategory;
+    financing_activities: ComparativeCashFlowCategory;
+    net_cash_change: DecimalValue;
+    cash_at_start: DecimalValue;
+    cash_at_end: DecimalValue;
+    cash_check: DecimalValue;
+  };
+}
+
 export interface FinancialStatements {
   income_statement: IncomeStatement;
   balance_sheet: BalanceSheet;
@@ -173,6 +357,7 @@ export interface FinancialStatements {
 }
 
 export interface RiskMetrics {
+  revenue: DecimalValue;
   gross_profit: DecimalValue;
   net_income: DecimalValue;
   gross_profit_margin: DecimalValue;
@@ -180,10 +365,41 @@ export interface RiskMetrics {
   current_assets: DecimalValue;
   current_liabilities: DecimalValue;
   working_capital: DecimalValue;
-  current_ratio: DecimalValue;
+  current_ratio: DecimalValue | null;
   debt_to_equity_ratio: DecimalValue;
   debt_to_asset_ratio: DecimalValue;
   operating_cash_flow: DecimalValue;
+}
+
+export interface FinancialRatio {
+  key: string;
+  label: string;
+  value: DecimalValue | null;
+  unit: "x" | "%" | "days";
+  frequency: "Monthly" | "Quarterly";
+  status: "green" | "yellow" | "red" | "baseline_building" | "unavailable";
+  available: boolean;
+  period: string | null;
+  comparison_value: DecimalValue | null;
+  comparison_type:
+    | "own_baseline"
+    | "baseline_building"
+    | "industry_reference"
+    | "industry_reference_while_baseline_builds";
+  benchmark: DecimalValue;
+  yellow: DecimalValue;
+  red: DecimalValue;
+  direction: "higher" | "lower";
+  baseline_periods: number;
+}
+
+export interface RatioFramework {
+  stage: "external_benchmark" | "own_baseline";
+  completed_months: number;
+  comparison_primary: "Industry benchmark" | "Own history";
+  comparison_secondary: "Industry benchmark" | null;
+  quarterly_review_available: boolean;
+  ratios: FinancialRatio[];
 }
 
 export interface RiskSignal {
@@ -192,46 +408,66 @@ export interface RiskSignal {
   metric: string;
   value: DecimalValue;
   threshold: DecimalValue;
+  severity_threshold?: DecimalValue;
   detected_pattern: string;
   supporting_indicator: string;
   explanation: string;
-}
-
-export interface AIHealthPrediction {
-  available: boolean;
-  status: "ready" | "fallback";
-  model: string;
-  prediction: "Healthy" | "Needs Attention" | "At Risk";
-  confidence: number;
-  message: string;
-  training_samples: number;
-  fallback_used?: boolean;
-  features?: Record<string, number>;
+  trigger?: number;
+  suggested_action?: string;
 }
 
 export interface RepaymentCapacity {
-  debt_service_coverage_ratio: DecimalValue;
-  monthly_cash_generation: DecimalValue;
-  recommended_limit: DecimalValue;
-  capacity_status: "Strong" | "Moderate" | "Weak";
+  monthly_cash_generation: DecimalValue | null;
+  months_used: number;
+}
+
+export interface LoanScenarioAssessment {
+  available: boolean;
+  status: "scenario_estimate" | "insufficient_history";
+  proposed_amount?: DecimalValue;
+  proposed_monthly_payment?: DecimalValue;
+  monthly_operating_cash_flow?: DecimalValue;
+  remaining_monthly_cash_flow?: DecimalValue;
+  payment_coverage_ratio?: DecimalValue | null;
+  assessment?: "Strained" | "Caution" | "Within observed cash flow";
+  months_used?: number;
+  months_available?: number;
+  required_months?: number;
+  message: string;
+}
+
+export interface RiskTrends {
+  months_available: number;
+  revenue_change_pct: DecimalValue | null;
+  cash_change_pct: DecimalValue | null;
+  accounts_payable_change_pct: DecimalValue | null;
+  debt_change_pct: DecimalValue | null;
+  negative_operating_cash_flow_streak: number;
 }
 
 export interface LoanReadinessProfile {
   score: number;
-  status: "Eligible" | "Borderline" | "Not Ready";
-  decision: "Approved" | "Review" | "Declined";
+  readiness_level: "High" | "Moderate" | "Low";
   summary: string;
   key_factors: string[];
   repayment_capacity?: RepaymentCapacity;
-  metrics_snapshot: Record<string, DecimalValue>;
+  metrics_snapshot: Record<string, DecimalValue | null>;
 }
 
 export interface RiskAnalysis {
   metrics: RiskMetrics;
+  ratio_framework: RatioFramework;
   signals: RiskSignal[];
   overall_health: "Healthy" | "Needs Attention" | "At Risk";
+  overall_risk_score: number;
+  risk_aggregation: {
+    method: string;
+    points: number;
+    category_points: Record<string, number>;
+    thresholds: { needs_attention: number; at_risk: number };
+  };
+  trends: RiskTrends;
   risk_count: number;
-  ai_prediction?: AIHealthPrediction;
   loan_readiness?: LoanReadinessProfile;
 }
 
@@ -300,6 +536,26 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return responseBody as T;
 }
 
+async function requestBlob(path: string): Promise<Blob> {
+  const headers = new Headers();
+  const token = sessionStorage.getItem(SESSION_TOKEN_KEY);
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  const response = await fetch(`${API_BASE_URL}${path}`, { headers });
+  if (!response.ok) {
+    const responseBody: unknown = await response.json().catch(() => null);
+    const detail =
+      responseBody && typeof responseBody === "object" && "detail" in responseBody
+        ? responseBody.detail
+        : undefined;
+    throw new ApiError(
+      typeof detail === "string" ? detail : `Request failed with status ${response.status}`,
+      response.status,
+      detail,
+    );
+  }
+  return response.blob();
+}
+
 function jsonBody(value: unknown): RequestInit {
   return { method: "POST", body: JSON.stringify(value) };
 }
@@ -312,8 +568,24 @@ function importForm(file: File, mapping?: Record<string, string>, dateFormat?: s
   return form;
 }
 
+export interface SyncStatus {
+  mode: "online" | "offline" | "local_only";
+  pending: number;
+  failed: Array<{ id: number; created_at: string | null; method: string; path: string; summary: string; error: string | null }>;
+  last_synced_at: string | null;
+  last_mirrored_at: string | null;
+  last_error: string | null;
+}
+
 export const api = {
-  health: () => request<{ status: string }>("/health"),
+  health: () => request<{ status: string; database: "supabase" | "local" }>("/health"),
+
+  getSyncStatus: () => request<SyncStatus>("/sync/status"),
+
+  retrySync: () => request<SyncStatus>("/sync/retry", { method: "POST" }),
+
+  discardSyncEntry: (entryId: number) =>
+    request<SyncStatus>(`/sync/outbox/${entryId}/discard`, { method: "POST" }),
 
   getPlatformPolicy: () => request<PlatformPolicy>("/platform-policy/"),
 
@@ -329,8 +601,39 @@ export const api = {
   createBusiness: (payload: BusinessCreate) =>
     request<Business>("/business/", jsonBody(payload)),
 
+  listBusinesses: () => request<BusinessWorkspace[]>("/business/"),
+
   getBusiness: (businessId: UUID) =>
     request<Business>(`/business/${encodeURIComponent(businessId)}`),
+
+  listBusinessDocuments: (businessId: UUID) =>
+    request<BusinessDocument[]>(`/business/${encodeURIComponent(businessId)}/documents`),
+
+  uploadBusinessDocument: (businessId: UUID, documentType: BusinessDocumentType, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return request<BusinessDocument>(
+      `/business/${encodeURIComponent(businessId)}/documents/${documentType}`,
+      { method: "PUT", body: form },
+    );
+  },
+
+  downloadBusinessDocument: (businessId: UUID, documentType: BusinessDocumentType) =>
+    requestBlob(
+      `/business/${encodeURIComponent(businessId)}/documents/${documentType}/file`,
+    ),
+
+  deleteBusinessDocument: (businessId: UUID, documentType: BusinessDocumentType) =>
+    request<null>(
+      `/business/${encodeURIComponent(businessId)}/documents/${documentType}`,
+      { method: "DELETE" },
+    ),
+
+  updateBusinessFinancialSettings: (businessId: UUID, payload: { currency: string }) =>
+    request<Business>(
+      `/business/${encodeURIComponent(businessId)}/financial-settings`,
+      { method: "PATCH", body: JSON.stringify(payload) },
+    ),
 
   createOpeningPosition: (businessId: UUID, payload: OpeningPositionCreate) =>
     request<OpeningPosition>(
@@ -347,32 +650,74 @@ export const api = {
       jsonBody(payload),
     ),
 
-  listTransactions: (businessId: UUID, options: { transaction_type?: TransactionType; skip?: number; limit?: number } = {}) => {
+  listTransactions: (businessId: UUID, options: { transaction_type?: TransactionType; skip?: number; limit?: number; start_date?: string; end_date?: string } = {}) => {
     const query = new URLSearchParams();
     if (options.transaction_type) query.set("transaction_type", options.transaction_type);
     if (options.skip !== undefined) query.set("skip", String(options.skip));
     if (options.limit !== undefined) query.set("limit", String(options.limit));
+    if (options.start_date) query.set("start_date", options.start_date);
+    if (options.end_date) query.set("end_date", options.end_date);
     const suffix = query.size ? `?${query.toString()}` : "";
     return request<Transaction[]>(`/business/${encodeURIComponent(businessId)}/transactions${suffix}`);
   },
 
-  deleteTransaction: (businessId: UUID, transactionId: number) =>
-    request<void>(
-      `/business/${encodeURIComponent(businessId)}/transactions/${transactionId}`,
-      { method: "DELETE" },
+  listLoans: (businessId: UUID) =>
+    request<LoanRecord[]>(`/business/${encodeURIComponent(businessId)}/loans`),
+
+  previewMonthEnd: (businessId: UUID, payload: MonthEndCloseRequest) =>
+    request<MonthEndPreview>(
+      `/business/${encodeURIComponent(businessId)}/month-end/preview`,
+      jsonBody(payload),
+    ),
+
+  closeMonth: (businessId: UUID, payload: MonthEndCloseRequest) =>
+    request<{ closed: boolean; period: string; journal_entry_id: number | null }>(
+      `/business/${encodeURIComponent(businessId)}/month-end/close`,
+      jsonBody(payload),
+    ),
+
+  listMonthEndCloses: (businessId: UUID) =>
+    request<MonthEndClose[]>(`/business/${encodeURIComponent(businessId)}/month-end`),
+
+  reverseTransaction: (businessId: UUID, transactionId: number) =>
+    request<Transaction>(
+      `/business/${encodeURIComponent(businessId)}/transactions/${transactionId}/reverse`,
+      { method: "POST" },
+    ),
+
+  settleTransaction: (businessId: UUID, transactionId: number, settlement: SettlementRequest = {}) =>
+    request<Transaction>(
+      `/business/${encodeURIComponent(businessId)}/transactions/${transactionId}/settle`,
+      jsonBody(settlement),
     ),
 
   getBalances: (businessId: UUID) =>
     request<AccountBalances>(`/business/${encodeURIComponent(businessId)}/balances`),
 
-  getFinancialStatements: (businessId: UUID) =>
-    request<FinancialStatements>(`/business/${encodeURIComponent(businessId)}/financial-statements`),
+  getFinancialStatements: (
+    businessId: UUID,
+    periods: { start_date: string; end_date: string; prior_start_date: string; prior_end_date: string },
+  ) => {
+    const query = new URLSearchParams(periods);
+    return request<ComparativeFinancialStatements>(
+      `/business/${encodeURIComponent(businessId)}/financial-statements?${query.toString()}`,
+    );
+  },
 
   getRiskAnalysis: (businessId: UUID) =>
     request<RiskAnalysis>(`/business/${encodeURIComponent(businessId)}/risk-analysis`),
 
   getLoanReadiness: (businessId: UUID) =>
     request<LoanReadinessProfile>(`/business/${encodeURIComponent(businessId)}/loan-readiness`),
+
+  assessLoanScenario: (
+    businessId: UUID,
+    payload: { proposed_amount: DecimalInput; proposed_monthly_payment: DecimalInput },
+  ) =>
+    request<LoanScenarioAssessment>(
+      `/business/${encodeURIComponent(businessId)}/loan-readiness/scenario`,
+      jsonBody(payload),
+    ),
 
   listInventoryItems: (businessId: UUID) =>
     request<InventoryItem[]>(`/business/${encodeURIComponent(businessId)}/inventory-items`),

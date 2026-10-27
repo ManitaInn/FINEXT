@@ -1,0 +1,689 @@
+from calendar import monthrange
+from datetime import date
+from decimal import Decimal, ROUND_HALF_UP
+
+from app.models.account_balance import AccountName
+from app.models.journal_entry import JournalEntry, JournalLine
+from app.models.loan import LoanRecord
+from app.models.opening_position import OpeningPosition
+from app.models.transaction import Transaction
+from app.services import loan_schedule
+from app.services.journal import DEBIT_NORMAL_ACCOUNTS
+
+ZERO = Decimal("0")
+ONE_HUNDRED = Decimal("100")
+CENT = Decimal("0.01")
+DEBT_ACCOUNTS = {
+    AccountName.LOANS,
+    AccountName.SHORT_TERM_BANK_LOANS,
+    AccountName.SHORT_TERM_BORROWINGS,
+    AccountName.LONG_TERM_LOANS,
+}
+OPERATING_EXPENSE_ACCOUNTS = {
+    AccountName.OPERATING_EXPENSE,
+    AccountName.RENT_EXPENSE,
+    AccountName.WAGES_EXPENSE,
+    AccountName.UTILITIES_EXPENSE,
+    AccountName.INTERNET_PHONE_EXPENSE,
+    AccountName.TRANSPORT_EXPENSE,
+    AccountName.MARKETING_EXPENSE,
+    AccountName.REPAIRS_EXPENSE,
+    AccountName.INSURANCE_EXPENSE,
+    AccountName.DEPRECIATION_EXPENSE,
+    AccountName.BANK_FEES_EXPENSE,
+    AccountName.LICENCES_EXPENSE,
+    AccountName.OTHER_EXPENSE,
+}
+CURRENT_ASSET_ACCOUNTS = {
+    AccountName.CASH,
+    AccountName.BANK,
+    AccountName.MOBILE_WALLET,
+    AccountName.ACCOUNTS_RECEIVABLE,
+    AccountName.INVENTORY,
+    AccountName.PREPAID_EXPENSES,
+}
+CURRENT_LIABILITY_ACCOUNTS = {
+    AccountName.ACCOUNTS_PAYABLE,
+    AccountName.CUSTOMER_DEPOSITS,
+    AccountName.ACCRUED_EXPENSES,
+    AccountName.TAXES_PAYABLE,
+    AccountName.SHORT_TERM_BANK_LOANS,
+    AccountName.SHORT_TERM_BORROWINGS,
+}
+
+RATIO_DEFINITIONS = (
+    {
+        "key": "current_ratio",
+        "label": "Current ratio",
+        "unit": "x",
+        "frequency": "Monthly",
+        "minimum_months": 0,
+        "benchmark": Decimal("1.50"),
+        "yellow": Decimal("1.20"),
+        "red": Decimal("1.00"),
+        "direction": "higher",
+    },
+    {
+        "key": "gross_profit_margin",
+        "label": "Gross profit margin",
+        "unit": "%",
+        "frequency": "Monthly",
+        "minimum_months": 1,
+        "benchmark": Decimal("33.0"),
+        "yellow": Decimal("28.0"),
+        "red": Decimal("23.0"),
+        "direction": "higher",
+    },
+    {
+        "key": "net_profit_margin",
+        "label": "Net profit margin",
+        "unit": "%",
+        "frequency": "Monthly",
+        "minimum_months": 1,
+        "benchmark": Decimal("5.6"),
+        "yellow": Decimal("3.0"),
+        "red": ZERO,
+        "direction": "higher",
+    },
+    {
+        "key": "ebitda_margin",
+        "label": "EBITDA margin",
+        "unit": "%",
+        "frequency": "Monthly",
+        "minimum_months": 1,
+        "benchmark": Decimal("10.0"),
+        "yellow": Decimal("5.0"),
+        "red": ZERO,
+        "direction": "higher",
+    },
+    {
+        "key": "inventory_days",
+        "label": "Inventory days",
+        "unit": "days",
+        "frequency": "Monthly",
+        "minimum_months": 1,
+        "benchmark": Decimal("50.0"),
+        "yellow": Decimal("60.0"),
+        "red": Decimal("70.0"),
+        "direction": "lower",
+    },
+    {
+        "key": "receivable_days",
+        "label": "Receivable days",
+        "unit": "days",
+        "frequency": "Monthly",
+        "minimum_months": 1,
+        "benchmark": Decimal("30.0"),
+        "yellow": Decimal("45.0"),
+        "red": Decimal("60.0"),
+        "direction": "lower",
+    },
+    {
+        "key": "revenue_growth",
+        "label": "Revenue growth",
+        "unit": "%",
+        "frequency": "Monthly",
+        "minimum_months": 2,
+        "benchmark": Decimal("3.0"),
+        "yellow": Decimal("-10.0"),
+        "red": Decimal("-25.0"),
+        "direction": "higher",
+    },
+    {
+        "key": "operating_expense_ratio",
+        "label": "Operating expense ratio",
+        "unit": "%",
+        "frequency": "Monthly",
+        "minimum_months": 1,
+        "benchmark": Decimal("25.0"),
+        "yellow": Decimal("30.0"),
+        "red": Decimal("35.0"),
+        "direction": "lower",
+    },
+    {
+        "key": "debt_to_equity_ratio",
+        "label": "Debt-to-equity",
+        "unit": "x",
+        "frequency": "Quarterly",
+        "minimum_months": 0,
+        "benchmark": Decimal("1.00"),
+        "yellow": Decimal("2.00"),
+        "red": Decimal("3.00"),
+        "direction": "lower",
+    },
+    {
+        "key": "interest_coverage",
+        "label": "Interest coverage",
+        "unit": "x",
+        "frequency": "Quarterly",
+        "minimum_months": 3,
+        "benchmark": Decimal("5.00"),
+        "yellow": Decimal("3.00"),
+        "red": Decimal("1.50"),
+        "direction": "higher",
+    },
+    {
+        "key": "debt_to_asset_ratio",
+        "label": "Debt-to-asset",
+        "unit": "%",
+        "frequency": "Quarterly",
+        "minimum_months": 0,
+        "benchmark": Decimal("40.0"),
+        "yellow": Decimal("50.0"),
+        "red": Decimal("70.0"),
+        "direction": "lower",
+    },
+    {
+        "key": "dscr",
+        "label": "Debt service coverage (DSCR)",
+        "unit": "x",
+        "frequency": "Quarterly",
+        "minimum_months": 3,
+        "benchmark": Decimal("1.50"),
+        "yellow": Decimal("1.25"),
+        "red": Decimal("1.00"),
+        "direction": "higher",
+    },
+)
+
+
+def _decimal(value) -> Decimal:
+    return Decimal(str(value or 0))
+
+
+def _rounded(value: Decimal) -> Decimal:
+    return value.quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+def _period_key(value: date) -> int:
+    return value.year * 12 + value.month - 1
+
+
+def _key_date(key: int) -> date:
+    return date(key // 12, key % 12 + 1, 1)
+
+
+def _natural_balance(account: AccountName, debit: Decimal, credit: Decimal) -> Decimal:
+    return debit - credit if account in DEBIT_NORMAL_ACCOUNTS else credit - debit
+
+
+def _equity_total(balances: dict[AccountName, Decimal]) -> Decimal:
+    income_balances = sum(
+        (
+            balances[AccountName.REVENUE],
+            balances[AccountName.OTHER_INCOME],
+            -balances[AccountName.SALES_RETURNS],
+            -balances[AccountName.COGS],
+            *(-balances[account] for account in OPERATING_EXPENSE_ACCOUNTS),
+            -balances[AccountName.INTEREST_EXPENSE],
+            -balances[AccountName.INCOME_TAX_EXPENSE],
+        ),
+        ZERO,
+    )
+    return (
+        balances[AccountName.OWNER_CAPITAL]
+        + balances[AccountName.RETAINED_EARNINGS]
+        - balances[AccountName.OWNER_WITHDRAWAL]
+        + income_balances
+    )
+
+
+def _ratio_snapshot(balances: dict[AccountName, Decimal]) -> dict[str, Decimal | None]:
+    assets = sum(
+        (balances[account] for account in CURRENT_ASSET_ACCOUNTS),
+        ZERO,
+    )
+    liabilities = sum(
+        (balances[account] for account in CURRENT_LIABILITY_ACCOUNTS),
+        ZERO,
+    )
+    total_assets = sum(
+        (
+            -balances[AccountName.ACCUMULATED_DEPRECIATION]
+            if account == AccountName.ACCUMULATED_DEPRECIATION
+            else balances[account]
+            for account in (
+                set(CURRENT_ASSET_ACCOUNTS)
+                | {
+                    AccountName.FIXED_ASSETS,
+                    AccountName.ACCUMULATED_DEPRECIATION,
+                    AccountName.OTHER_LONG_TERM_ASSETS,
+                }
+            )
+        ),
+        ZERO,
+    )
+    debt = sum((balances[account] for account in DEBT_ACCOUNTS), ZERO)
+    equity = _equity_total(balances)
+    return {
+        "current_ratio": _rounded(assets / liabilities) if liabilities else None,
+        "debt_to_equity_ratio": _rounded(debt / equity) if equity > ZERO else None,
+        "debt_to_asset_ratio": _rounded(debt / total_assets * ONE_HUNDRED)
+        if total_assets > ZERO
+        else None,
+        "inventory": balances[AccountName.INVENTORY],
+        "accounts_receivable": balances[AccountName.ACCOUNTS_RECEIVABLE],
+        "assets": total_assets,
+    }
+
+
+def _period_income(movement: dict[AccountName, Decimal]) -> dict[str, Decimal]:
+    revenue = movement[AccountName.REVENUE] - movement[AccountName.SALES_RETURNS]
+    gross_profit = (
+        movement[AccountName.REVENUE]
+        - movement[AccountName.SALES_RETURNS]
+        - movement[AccountName.COGS]
+    )
+    operating_expenses = sum(
+        (movement[account] for account in OPERATING_EXPENSE_ACCOUNTS),
+        ZERO,
+    )
+    interest = movement[AccountName.INTEREST_EXPENSE]
+    tax = movement[AccountName.INCOME_TAX_EXPENSE]
+    net_income = revenue - movement[AccountName.COGS] - operating_expenses - interest - tax
+    net_income += movement[AccountName.OTHER_INCOME]
+    ebit = net_income + interest + tax
+    depreciation = movement[AccountName.DEPRECIATION_EXPENSE]
+    ebitda = ebit + depreciation
+    return {
+        "revenue": revenue,
+        "gross_profit": gross_profit,
+        "operating_expenses": operating_expenses,
+        "interest": interest,
+        "tax": tax,
+        "net_income": net_income,
+        "ebit": ebit,
+        "ebitda": ebitda,
+        "depreciation": depreciation,
+    }
+
+
+def _monthly_ratios(
+    period: dict,
+    prior_period: dict | None,
+) -> dict[str, Decimal | None]:
+    income = period["income"]
+    revenue = income["revenue"]
+    cogs = period["movement"][AccountName.COGS]
+    days = period["days"]
+    result: dict[str, Decimal | None] = {
+        "current_ratio": period["balances"]["current_ratio"],
+        "gross_profit_margin": _rounded(income["gross_profit"] / revenue * ONE_HUNDRED)
+        if revenue > ZERO
+        else None,
+        "net_profit_margin": _rounded(income["net_income"] / revenue * ONE_HUNDRED)
+        if revenue > ZERO
+        else None,
+        "ebitda_margin": _rounded(income["ebitda"] / revenue * ONE_HUNDRED)
+        if revenue > ZERO
+        else None,
+        "operating_expense_ratio": _rounded(income["operating_expenses"] / revenue * ONE_HUNDRED)
+        if revenue > ZERO
+        else None,
+        "inventory_days": _rounded(
+            (period["beginning"]["inventory"] + period["balances"]["inventory"])
+            / Decimal("2")
+            / cogs
+            * days
+        )
+        if cogs > ZERO
+        else None,
+        "receivable_days": _rounded(
+            (period["beginning"]["accounts_receivable"] + period["balances"]["accounts_receivable"])
+            / Decimal("2")
+            / period["credit_sales"]
+            * days
+        )
+        if period["credit_sales"] > ZERO
+        else None,
+        "revenue_growth": _rounded(
+            (revenue - prior_period["income"]["revenue"])
+            / prior_period["income"]["revenue"]
+            * ONE_HUNDRED
+        )
+        if prior_period is not None and prior_period["income"]["revenue"] > ZERO
+        else None,
+    }
+    return result
+
+
+def _scheduled_principal_by_month(db, business_id, transactions, month_keys) -> dict[int, Decimal]:
+    """Principal falling due each month from the loan schedules.
+
+    Loans without a term have no schedule, so the principal actually repaid that
+    month is used for them instead.
+    """
+    reversed_ids = {t.reversal_of_id for t in transactions if t.reversal_of_id is not None}
+    repaid: dict[int, list[tuple[int, Decimal]]] = {}
+    for transaction in transactions:
+        if transaction.transaction_type != "loan_repayment" or transaction.loan_id is None:
+            continue
+        if transaction.reversal_of_id is not None or transaction.id in reversed_ids:
+            continue
+        principal = _decimal(transaction.amount) - _decimal(transaction.interest_amount)
+        repaid.setdefault(transaction.loan_id, []).append(
+            (_period_key(transaction.transaction_date), principal)
+        )
+
+    due: dict[int, Decimal] = {}
+    loans = db.query(LoanRecord).filter(LoanRecord.business_id == business_id).all()
+    for loan in loans:
+        if loan.origin_transaction_id is not None and loan.origin_transaction_id in reversed_ids:
+            continue
+        payments = repaid.get(loan.id, [])
+        for key in month_keys:
+            outstanding = _decimal(loan.principal) - sum(
+                (amount for paid_key, amount in payments if paid_key < key), ZERO
+            )
+            scheduled = loan_schedule.principal_due(loan, key, outstanding)
+            if scheduled is None:
+                scheduled = sum((amount for paid_key, amount in payments if paid_key == key), ZERO)
+            if scheduled:
+                due[key] = due.get(key, ZERO) + scheduled
+    return due
+
+
+def _journal_months(db, business_id, today: date) -> tuple[list[dict], int, dict]:
+    entries = (
+        db.query(JournalEntry.entry_date, JournalLine.account_name, JournalLine.debit, JournalLine.credit)
+        .join(JournalLine, JournalLine.journal_entry_id == JournalEntry.id)
+        .filter(JournalEntry.business_id == business_id)
+        .order_by(JournalEntry.entry_date, JournalEntry.id)
+        .all()
+    )
+    position = (
+        db.query(OpeningPosition)
+        .filter(OpeningPosition.business_id == business_id)
+        .first()
+    )
+    first_entry_date = min((row[0] for row in entries), default=None)
+    opening_date = (
+        position.as_of_date
+        if position is not None and position.as_of_date is not None
+        else first_entry_date
+    )
+    if opening_date is None:
+        empty_balances = {account: ZERO for account in AccountName}
+        return [], 0, _ratio_snapshot(empty_balances)
+
+    first_key = _period_key(opening_date) + 1
+    last_completed_key = _period_key(today) - 1
+    onboarding_balances = {account: ZERO for account in AccountName}
+    for entry_date, account_name, debit, credit in entries:
+        if entry_date > opening_date:
+            break
+        account = AccountName(account_name)
+        onboarding_balances[account] += _natural_balance(
+            account, _decimal(debit), _decimal(credit)
+        )
+    if first_key > last_completed_key:
+        return [], 0, _ratio_snapshot(onboarding_balances)
+
+    movements: dict[int, dict[AccountName, Decimal]] = {}
+    balance = {account: ZERO for account in AccountName}
+    end_balances: dict[int, dict[AccountName, Decimal]] = {}
+    entry_index = 0
+    for key in range(_period_key(opening_date), last_completed_key + 1):
+        month_start = _key_date(key)
+        next_month = _key_date(key + 1)
+        movement = {account: ZERO for account in AccountName}
+        while entry_index < len(entries) and entries[entry_index][0] < next_month:
+            entry_date, account_name, debit, credit = entries[entry_index]
+            account = AccountName(account_name)
+            change = _natural_balance(account, _decimal(debit), _decimal(credit))
+            balance[account] += change
+            if _period_key(entry_date) == key:
+                movement[account] += change
+            entry_index += 1
+        end_balances[key] = dict(balance)
+        if key >= first_key:
+            movements[key] = movement
+
+    transactions = (
+        db.query(Transaction)
+        .filter(Transaction.business_id == business_id)
+        .all()
+    )
+    credit_sales: dict[int, Decimal] = {}
+    for transaction in transactions:
+        key = _period_key(transaction.transaction_date)
+        sign = Decimal("-1") if transaction.reversal_of_id is not None else Decimal("1")
+        if transaction.transaction_type in {"sale", "product_sale"}:
+            paid = transaction.amount if transaction.amount_paid is None else transaction.amount_paid
+            credit_sales[key] = credit_sales.get(key, ZERO) + max(
+                ZERO, _decimal(transaction.amount) - _decimal(paid)
+            ) * sign
+    principal_due = _scheduled_principal_by_month(
+        db, business_id, transactions, range(first_key, last_completed_key + 1)
+    )
+
+    periods = []
+    beginning = {account: ZERO for account in AccountName}
+    for key in range(first_key, last_completed_key + 1):
+        if key - 1 in end_balances:
+            beginning = end_balances[key - 1]
+        movement = movements.get(key, {account: ZERO for account in AccountName})
+        ending = end_balances.get(key, dict(beginning))
+        days = monthrange(key // 12, key % 12 + 1)[1]
+        periods.append(
+            {
+                "key": key,
+                "month": _key_date(key),
+                "days": Decimal(days),
+                "beginning": {
+                    "inventory": beginning[AccountName.INVENTORY],
+                    "accounts_receivable": beginning[AccountName.ACCOUNTS_RECEIVABLE],
+                },
+                "movement": movement,
+                "income": _period_income(movement),
+                "balances": _ratio_snapshot(ending),
+                "credit_sales": credit_sales.get(key, ZERO),
+                "principal_due": principal_due.get(key, ZERO),
+            }
+        )
+    return periods, len(periods), _ratio_snapshot(onboarding_balances)
+
+
+def _quarterly_history(monthly_periods: list[dict]) -> list[dict]:
+    quarters = []
+    for start in range(0, len(monthly_periods) - 2, 3):
+        months = monthly_periods[start : start + 3]
+        quarter_income = {
+            key: sum((month["income"][key] for month in months), ZERO)
+            for key in ("revenue", "gross_profit", "operating_expenses", "interest", "tax", "net_income", "ebit", "ebitda", "depreciation")
+        }
+        final = months[-1]
+        # DSCR denominator: principal scheduled in the quarter + interest for the quarter.
+        snapshot = {
+            **final["balances"],
+            "period_income": quarter_income,
+            "debt_service": sum((month["principal_due"] for month in months), ZERO)
+            + quarter_income["interest"],
+            "month": final["month"],
+        }
+        snapshot["interest_coverage"] = (
+            _rounded(quarter_income["ebit"] / quarter_income["interest"])
+            if quarter_income["interest"] > ZERO
+            else None
+        )
+        snapshot["dscr"] = (
+            _rounded(quarter_income["ebitda"] / snapshot["debt_service"])
+            if snapshot["debt_service"] > ZERO
+            else None
+        )
+        quarters.append(snapshot)
+    return quarters
+
+
+def _status(definition: dict, value: Decimal, baseline: Decimal | None, use_baseline: bool) -> str:
+    direction = definition["direction"]
+    # Stage 2 compares with own history; the industry benchmark stays as the
+    # secondary reference whenever there is not yet enough history for a baseline.
+    if use_baseline and baseline is not None:
+        adverse = baseline - value if direction == "higher" else value - baseline
+        if baseline == ZERO and definition["unit"] == "%":
+            if adverse > Decimal("20"):
+                return "red"
+            if adverse > Decimal("10"):
+                return "yellow"
+            return "green"
+        if baseline != ZERO:
+            if adverse > abs(baseline) * Decimal("0.20"):
+                return "red"
+            if adverse > abs(baseline) * Decimal("0.10"):
+                return "yellow"
+            return "green"
+
+    if direction == "higher":
+        if value <= definition["red"]:
+            return "red"
+        if value <= definition["yellow"]:
+            return "yellow"
+    else:
+        if value >= definition["red"]:
+            return "red"
+        if value >= definition["yellow"]:
+            return "yellow"
+    return "green"
+
+
+def _primary_value(key: str, onboarding: dict, periods: list[dict], quarters: list[dict]):
+    if key == "current_ratio":
+        if periods:
+            return periods[-1]["balances"][key], periods[-1]["month"]
+        return onboarding[key], None
+    if key in {"debt_to_equity_ratio", "debt_to_asset_ratio"}:
+        if quarters:
+            return quarters[-1][key], quarters[-1]["month"]
+        return onboarding[key], None
+    if key in {"interest_coverage", "dscr"}:
+        available_quarters = [quarter for quarter in quarters if quarter.get(key) is not None]
+        if available_quarters:
+            return available_quarters[-1][key], available_quarters[-1]["month"]
+        return None, None
+    if key == "revenue_growth":
+        if len(periods) < 2:
+            return None, None
+        return _monthly_ratios(periods[-1], periods[-2])[key], periods[-1]["month"]
+    available = [period for period in periods if _monthly_ratios(period, None).get(key) is not None]
+    if not available:
+        return None, None
+    current_period = periods[-1]
+    prior_period = periods[-2] if len(periods) > 1 else None
+    return _monthly_ratios(current_period, prior_period).get(key), current_period["month"]
+
+
+def build_ratio_framework(db, business_id, today: date | None = None) -> dict:
+    """Calculate scheduled ratios and stage-aware comparisons from posted ledger entries."""
+    today = today or date.today()
+    periods, completed_months, onboarding = _journal_months(db, business_id, today)
+    quarters = _quarterly_history(periods)
+    stage = "external_benchmark" if completed_months <= 6 else "own_baseline"
+    ratio_rows = []
+    signals = []
+
+    for definition in RATIO_DEFINITIONS:
+        key = definition["key"]
+        required = definition["minimum_months"]
+        quarterly = definition["frequency"] == "Quarterly"
+        if completed_months < required:
+            value, period_date, available = None, None, False
+        elif quarterly and key in {"interest_coverage", "dscr"}:
+            value, period_date = _primary_value(key, onboarding, periods, quarters)
+            available = completed_months >= 3 and value is not None
+        else:
+            value, period_date = _primary_value(key, onboarding, periods, quarters)
+            available = value is not None
+
+        if key == "revenue_growth" and len(periods) < 2:
+            available = False
+            value = None
+
+        series = []
+        if quarterly:
+            series = [quarter.get(key) for quarter in quarters if quarter.get(key) is not None]
+        else:
+            for index, period in enumerate(periods):
+                previous = periods[index - 1] if index > 0 else None
+                ratio = _monthly_ratios(period, previous).get(key)
+                if ratio is not None:
+                    series.append(ratio)
+
+        prior_history = series[:-1]
+        baseline = (
+            _rounded(sum(prior_history[-3:], ZERO) / Decimal(len(prior_history[-3:])))
+            if len(prior_history) >= 3
+            else None
+        )
+        use_baseline = (
+            stage == "own_baseline"
+            and baseline is not None
+            and (baseline != ZERO or definition["unit"] == "%")
+        )
+        status = (
+            _status(definition, value, baseline, use_baseline)
+            if available and value is not None
+            else "unavailable"
+        )
+        ratio_rows.append(
+            {
+                "key": key,
+                "label": definition["label"],
+                "value": value,
+                "unit": definition["unit"],
+                "frequency": definition["frequency"],
+                "status": status,
+                "available": available,
+                "period": period_date.isoformat() if period_date is not None else None,
+                "comparison_value": baseline if use_baseline else definition["benchmark"],
+                "comparison_type": (
+                    "own_baseline"
+                    if use_baseline
+                    else "industry_reference_while_baseline_builds"
+                    if stage == "own_baseline"
+                    else "industry_reference"
+                ),
+                "benchmark": definition["benchmark"],
+                "yellow": definition["yellow"],
+                "red": definition["red"],
+                "direction": definition["direction"],
+                "baseline_periods": min(3, len(prior_history)),
+            }
+        )
+        if available and value is not None and status in {"yellow", "red"}:
+            signals.append(
+                {
+                    "category": (
+                        "Liquidity risk"
+                        if key == "current_ratio"
+                        else "Debt risk"
+                        if key in {"debt_to_equity_ratio", "debt_to_asset_ratio", "interest_coverage", "dscr"}
+                        else "Profitability risk"
+                        if key in {"gross_profit_margin", "net_profit_margin", "ebitda_margin"}
+                        else "Efficiency risk"
+                    ),
+                    "severity": "high" if status == "red" else "medium",
+                    "metric": key,
+                    "value": value,
+                    "threshold": baseline if use_baseline else definition["yellow"],
+                    "detected_pattern": f"{definition['label']} is in the {status} range",
+                    "supporting_indicator": (
+                        f"{definition['frequency']} ratio · {ratio_rows[-1]['comparison_type'].replace('_', ' ')}"
+                    ),
+                    "explanation": (
+                        f"{definition['label']} is {value}{definition['unit']}; "
+                        f"monitoring compares against "
+                        f"{'the business’s recent baseline' if use_baseline else 'the industry benchmark thresholds'}."
+                    ),
+                }
+            )
+
+    return {
+        "stage": stage,
+        "completed_months": completed_months,
+        "comparison_primary": "Own history" if stage == "own_baseline" else "Industry benchmark",
+        "comparison_secondary": "Industry benchmark" if stage == "own_baseline" else None,
+        "quarterly_review_available": completed_months >= 3,
+        "ratios": ratio_rows,
+        "signals": signals,
+    }

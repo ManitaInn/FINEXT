@@ -17,7 +17,7 @@ Open the Vite URL printed by the dev server. Backend health is at `http://localh
 ## Current screens
 
 - Account access: create an account with business details, or sign in.
-- Opening Position: required one-time setup after account creation; enter balances or import a spreadsheet.
+- Opening Position: required one-time setup after account creation; enter balances manually.
 - Business Profile: view the business details entered during signup and log out.
 - Bookkeeping: record transactions, filter history, or import a transaction sheet.
 - Inventory: view tracked stock and assign opening inventory.

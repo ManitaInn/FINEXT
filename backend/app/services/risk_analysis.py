@@ -2,12 +2,18 @@ from decimal import Decimal, ROUND_HALF_UP
 
 from app.models.account_balance import AccountName
 from app.services.accounting import ensure_balances
-from app.services.ai_risk_model import predict_financial_health
 from app.services.financial_statements import (
     build_balance_sheet,
     build_cash_flow_statement,
     build_income_statement,
 )
+from app.services.ai_triggers import build_trigger_signals
+from app.services.financial_ratios import (
+    CURRENT_LIABILITY_ACCOUNTS,
+    DEBT_ACCOUNTS,
+    build_ratio_framework,
+)
+from app.services.monthly_history import get_monthly_history
 
 ZERO = Decimal("0")
 ONE_HUNDRED = Decimal("100")
@@ -37,7 +43,121 @@ def _fetch_account_balance(balances: dict[str, object], account_name: str) -> De
     return _decimal(getattr(row, "balance", ZERO))
 
 
-def build_financial_metrics(db, business_id) -> dict[str, Decimal]:
+def _relative_change(current: Decimal, previous: Decimal) -> Decimal | None:
+    if previous <= ZERO:
+        return None
+    return (current - previous) / previous
+
+
+def _trend_signals(monthly_history: list[dict]) -> tuple[list[dict], dict]:
+    """Return explainable recent trends; no trend is inferred from a zero baseline."""
+    signals = []
+    trends = {
+        "months_available": len(monthly_history),
+        "revenue_change_pct": None,
+        "cash_change_pct": None,
+        "accounts_payable_change_pct": None,
+        "debt_change_pct": None,
+        "negative_operating_cash_flow_streak": 0,
+    }
+
+    if len(monthly_history) >= 6:
+        prior_revenue = sum(
+            (_decimal(month.get("revenue")) for month in monthly_history[-6:-3]), ZERO
+        )
+        recent_revenue = sum(
+            (_decimal(month.get("revenue")) for month in monthly_history[-3:]), ZERO
+        )
+        revenue_change = _relative_change(recent_revenue, prior_revenue)
+        if revenue_change is not None:
+            trends["revenue_change_pct"] = _round_money(revenue_change * ONE_HUNDRED)
+            if revenue_change <= Decimal("-0.05"):
+                severity = "high" if revenue_change <= Decimal("-0.15") else "medium"
+                signals.append(
+                    {
+                        "category": "Profitability risk",
+                        "severity": severity,
+                        "metric": "revenue_change_pct",
+                        "value": trends["revenue_change_pct"],
+                        "threshold": Decimal("-5.00"),
+                        "detected_pattern": "Revenue declined across the latest three months",
+                        "supporting_indicator": "Three-month revenue trend",
+                        "explanation": (
+                            f"Revenue for the latest three months changed by "
+                            f"{trends['revenue_change_pct']}% compared with the prior three months."
+                        ),
+                    }
+                )
+
+    if len(monthly_history) >= 4:
+        start = monthly_history[-4]
+        end = monthly_history[-1]
+        for field, key, label, medium_threshold, high_threshold in (
+            ("cash", "cash_change_pct", "Cash balance", Decimal("-0.05"), Decimal("-0.15")),
+            (
+                "accounts_payable",
+                "accounts_payable_change_pct",
+                "Accounts payable",
+                Decimal("0.10"),
+                Decimal("0.20"),
+            ),
+            ("debt", "debt_change_pct", "Debt", Decimal("0.10"), Decimal("0.20")),
+        ):
+            change = _relative_change(_decimal(end.get(field)), _decimal(start.get(field)))
+            if change is None:
+                continue
+            trends[key] = _round_money(change * ONE_HUNDRED)
+            is_adverse = change <= medium_threshold if field == "cash" else change >= medium_threshold
+            if is_adverse:
+                is_high = change <= high_threshold if field == "cash" else change >= high_threshold
+                signals.append(
+                    {
+                        "category": (
+                            "Liquidity risk" if field == "cash"
+                            else "Working-capital risk" if field == "accounts_payable"
+                            else "Debt risk"
+                        ),
+                        "severity": "high" if is_high else "medium",
+                        "metric": key,
+                        "value": trends[key],
+                        "threshold": _round_money(medium_threshold * ONE_HUNDRED),
+                        "detected_pattern": f"{label} {'declined' if field == 'cash' else 'increased'} over three months",
+                        "supporting_indicator": "Three-month balance trend",
+                        "explanation": (
+                            f"{label} changed by {trends[key]}% over the latest three-month interval."
+                        ),
+                    }
+                )
+
+    streak = 0
+    for month in reversed(monthly_history):
+        if _decimal(month.get("operating_cash_flow")) >= ZERO:
+            break
+        streak += 1
+    trends["negative_operating_cash_flow_streak"] = streak
+    if streak >= 2:
+        signals.append(
+            {
+                "category": "Cash-flow risk",
+                "severity": "high" if streak >= 3 else "medium",
+                "metric": "negative_operating_cash_flow_streak",
+                "value": streak,
+                "threshold": 2,
+                "detected_pattern": (
+                    f"Operating cash flow was negative for {streak} consecutive months"
+                ),
+                "supporting_indicator": "Monthly operating cash flow persistence",
+                "explanation": (
+                    "Repeated negative operating cash flow is a more persistent warning "
+                    "than a single negative period."
+                ),
+            }
+        )
+
+    return signals, trends
+
+
+def build_financial_metrics(db, business_id) -> dict[str, Decimal | None]:
     balances = ensure_balances(db, business_id)
     income_statement = build_income_statement(db, business_id)
     balance_sheet = build_balance_sheet(db, business_id)
@@ -56,22 +176,31 @@ def build_financial_metrics(db, business_id) -> dict[str, Decimal]:
         + _fetch_account_balance(balances, AccountName.MOBILE_WALLET.value)
         + _fetch_account_balance(balances, AccountName.ACCOUNTS_RECEIVABLE.value)
         + _fetch_account_balance(balances, AccountName.INVENTORY.value)
+        + _fetch_account_balance(balances, AccountName.PREPAID_EXPENSES.value)
     )
-    current_liabilities = (
-        _fetch_account_balance(balances, AccountName.ACCOUNTS_PAYABLE.value)
-        + _fetch_account_balance(balances, AccountName.LOANS.value)
+    current_liabilities = sum(
+        (_fetch_account_balance(balances, account.value) for account in CURRENT_LIABILITY_ACCOUNTS),
+        ZERO,
     )
-    debt_total = liabilities_total
+    debt_total = sum(
+        (_fetch_account_balance(balances, account.value) for account in DEBT_ACCOUNTS),
+        ZERO,
+    )
     operating_cash_flow = _decimal(cash_flow_statement["operating_activities"]["net"])
 
     gross_profit_margin = _safe_percent(gross_profit, revenue)
     net_profit_margin = _safe_percent(net_income, revenue)
     working_capital = current_assets - current_liabilities
-    current_ratio = ZERO if current_liabilities == ZERO else _round_money(current_assets / current_liabilities)
+    current_ratio = (
+        None
+        if current_liabilities == ZERO
+        else _round_money(current_assets / current_liabilities)
+    )
     debt_to_equity_ratio = ZERO if equity_total == ZERO else _round_money(debt_total / equity_total)
     debt_to_asset_ratio = ZERO if assets_total == ZERO else _round_money(debt_total / assets_total)
 
     return {
+        "revenue": _round_money(revenue),
         "gross_profit": _round_money(gross_profit),
         "net_income": _round_money(net_income),
         "gross_profit_margin": gross_profit_margin,
@@ -86,75 +215,58 @@ def build_financial_metrics(db, business_id) -> dict[str, Decimal]:
     }
 
 
-def build_loan_readiness_profile(db, business_id) -> dict:
+def build_loan_readiness_profile(db, business_id, ratio_framework=None) -> dict:
     metrics = build_financial_metrics(db, business_id)
+    ratio_framework = ratio_framework or build_ratio_framework(db, business_id)
     score = 100
     key_factors = []
 
-    if metrics["gross_profit_margin"] < Decimal("20"):
-        score -= 10
-        key_factors.append("Gross profit margin below 20%")
-    if metrics["net_profit_margin"] < Decimal("10"):
-        score -= 25
-        key_factors.append("Net profit margin below 10%")
-    if metrics["current_ratio"] < Decimal("1.2"):
-        score -= 20
-        key_factors.append("Current ratio below 1.2")
+    for ratio in ratio_framework["ratios"]:
+        if ratio["status"] == "red":
+            score -= 12
+            key_factors.append(f"{ratio['label']} is below its action threshold")
+        elif ratio["status"] == "yellow":
+            score -= 6
+            key_factors.append(f"{ratio['label']} needs monitoring")
     if metrics["operating_cash_flow"] < ZERO:
         score -= 25
         key_factors.append("Negative operating cash flow")
-    if metrics["debt_to_equity_ratio"] > Decimal("1.5"):
-        score -= 20
-        key_factors.append("Debt-to-equity ratio above 1.5x")
     if metrics["working_capital"] < ZERO:
         score -= 15
         key_factors.append("Working capital below zero")
-    if metrics["debt_to_asset_ratio"] > Decimal("0.4"):
-        score -= 10
-        key_factors.append("Debt burden above 40% of assets")
 
     score = max(0, min(100, score))
 
     if score >= 70:
-        status = "Eligible"
-        decision = "Approved"
-        summary = "The business meets a conservative lender-style readiness standard with acceptable debt pressure and cash generation."
+        readiness_level = "High"
+        summary = "The recorded financial indicators currently suggest stronger financing readiness. A lender must independently assess the business."
     elif score >= 45:
-        status = "Borderline"
-        decision = "Review"
-        summary = "The business is only moderately ready for borrowing and would likely need tighter covenants or additional support."
+        readiness_level = "Moderate"
+        summary = "The recorded financial indicators suggest areas to strengthen before seeking financing. A lender must independently assess the business."
     else:
-        status = "Not Ready"
-        decision = "Declined"
-        summary = "The business is not currently aligned with a lender-style borrowing threshold because of weak profitability, liquidity, or debt pressure."
+        readiness_level = "Low"
+        summary = "The recorded financial indicators suggest several areas to strengthen. This profile is not a lending decision."
 
-    debt_service_coverage_ratio = ZERO
-    if metrics["operating_cash_flow"] > ZERO and metrics["current_liabilities"] > ZERO:
-        debt_service_coverage_ratio = _round_money(
-            metrics["operating_cash_flow"] / max(metrics["current_liabilities"] * Decimal("0.35"), Decimal("1"))
+    history = get_monthly_history(db, business_id)
+    recent_months = history[-6:]
+    monthly_cash_generation = None
+    if len(recent_months) >= 3:
+        monthly_cash_generation = _round_money(
+            sum(
+                (_decimal(month.get("operating_cash_flow")) for month in recent_months),
+                ZERO,
+            )
+            / Decimal(len(recent_months))
         )
-
-    if debt_service_coverage_ratio >= Decimal("1.5"):
-        capacity_status = "Strong"
-    elif debt_service_coverage_ratio >= Decimal("1.0"):
-        capacity_status = "Moderate"
-    else:
-        capacity_status = "Weak"
-
-    monthly_cash_generation = max(ZERO, metrics["operating_cash_flow"] / Decimal("12"))
-    recommended_limit = max(ZERO, monthly_cash_generation * Decimal("6"))
 
     return {
         "score": score,
-        "status": status,
-        "decision": decision,
+        "readiness_level": readiness_level,
         "summary": summary,
         "key_factors": key_factors,
         "repayment_capacity": {
-            "debt_service_coverage_ratio": debt_service_coverage_ratio,
-            "monthly_cash_generation": _round_money(monthly_cash_generation),
-            "recommended_limit": _round_money(recommended_limit),
-            "capacity_status": capacity_status,
+            "monthly_cash_generation": monthly_cash_generation,
+            "months_used": len(recent_months),
         },
         "metrics_snapshot": {
             "gross_profit_margin": metrics["gross_profit_margin"],
@@ -164,67 +276,40 @@ def build_loan_readiness_profile(db, business_id) -> dict:
             "working_capital": metrics["working_capital"],
             "operating_cash_flow": metrics["operating_cash_flow"],
         },
+        "ratio_stage": ratio_framework["stage"],
     }
 
 
 def build_risk_analysis(db, business_id) -> dict:
     metrics = build_financial_metrics(db, business_id)
-    loan_readiness = build_loan_readiness_profile(db, business_id)
-    signals = []
-
-    if metrics["net_profit_margin"] < Decimal("5"):
-        signals.append(
-            {
-                "category": "Profitability risk",
-                "severity": "high" if metrics["net_profit_margin"] < ZERO else "medium",
-                "metric": "net_profit_margin",
-                "value": metrics["net_profit_margin"],
-                "threshold": Decimal("5.00"),
-                "detected_pattern": "Net profit margin below 5%",
-                "supporting_indicator": "Profitability",
-                "explanation": "The business is generating a weak profit margin relative to revenue.",
-            }
-        )
-
-    if metrics["current_ratio"] < Decimal("1.0"):
-        signals.append(
-            {
-                "category": "Liquidity risk",
-                "severity": "high" if metrics["current_ratio"] < Decimal("1.0") else "medium",
-                "metric": "current_ratio",
-                "value": metrics["current_ratio"],
-                "threshold": Decimal("1.00"),
-                "detected_pattern": "Current ratio below 1.0",
-                "supporting_indicator": "Liquidity",
-                "explanation": "Current assets do not fully cover current liabilities.",
-            }
-        )
+    ratio_framework = build_ratio_framework(db, business_id)
+    loan_readiness = build_loan_readiness_profile(
+        db, business_id, ratio_framework
+    )
+    monthly_history = get_monthly_history(db, business_id)
+    signals = list(ratio_framework["signals"])
 
     if metrics["operating_cash_flow"] < ZERO:
+        cash_flow_severity_threshold = -metrics["revenue"] * Decimal("0.05")
         signals.append(
             {
                 "category": "Cash-flow risk",
-                "severity": "high" if metrics["operating_cash_flow"] < Decimal("-100") else "medium",
+                "severity": (
+                    "high"
+                    if metrics["operating_cash_flow"] < cash_flow_severity_threshold
+                    else "medium"
+                ),
                 "metric": "operating_cash_flow",
                 "value": metrics["operating_cash_flow"],
                 "threshold": Decimal("0.00"),
+                "severity_threshold": cash_flow_severity_threshold,
                 "detected_pattern": "Operating cash flow is negative",
-                "supporting_indicator": "Cash flow",
-                "explanation": "Operating cash flow is below zero, which may reduce the business's short-term flexibility.",
-            }
-        )
-
-    if metrics["debt_to_equity_ratio"] > Decimal("2.0"):
-        signals.append(
-            {
-                "category": "Debt risk",
-                "severity": "high" if metrics["debt_to_equity_ratio"] > Decimal("3.0") else "medium",
-                "metric": "debt_to_equity_ratio",
-                "value": metrics["debt_to_equity_ratio"],
-                "threshold": Decimal("2.00"),
-                "detected_pattern": "Debt-to-equity ratio exceeds 2.0",
-                "supporting_indicator": "Debt",
-                "explanation": "The business is carrying a high debt load relative to its equity.",
+                "supporting_indicator": "High severity below -5% of revenue",
+                "explanation": (
+                    "Operating cash flow is below zero, which may reduce the business's "
+                    "short-term flexibility. Severity is high when the deficit exceeds "
+                    "5% of revenue."
+                ),
             }
         )
 
@@ -242,20 +327,98 @@ def build_risk_analysis(db, business_id) -> dict:
             }
         )
 
-    if not signals:
-        overall_health = "Healthy"
-    elif len(signals) == 1:
+    trend_signals, trends = _trend_signals(monthly_history)
+    signals.extend(trend_signals)
+    signals.extend(build_trigger_signals(db, business_id, ratio_framework))
+
+    # Count the strongest signal per category so overlapping checks do not
+    # inflate the overall score merely by measuring the same risk twice.
+    severity_points = {"low": 1, "medium": 2, "high": 3}
+    points_by_category = {}
+    for signal in signals:
+        category = signal["category"]
+        if category == "Record check":  # a data-entry prompt, not a financial risk
+            continue
+        points_by_category[category] = max(
+            points_by_category.get(category, 0),
+            severity_points[signal["severity"]],
+        )
+    risk_points = sum(points_by_category.values())
+    overall_risk_score = min(100, risk_points * 10)
+
+    if risk_points >= 6:
+        overall_health = "At Risk"
+    elif risk_points >= 2:
         overall_health = "Needs Attention"
     else:
-        overall_health = "At Risk"
-
-    ai_prediction = predict_financial_health(metrics)
+        overall_health = "Healthy"
 
     return {
         "metrics": metrics,
+        "ratio_framework": ratio_framework,
         "signals": signals,
         "overall_health": overall_health,
+        "overall_risk_score": overall_risk_score,
+        "risk_aggregation": {
+            "method": "severity-weighted distinct risk categories",
+            "points": risk_points,
+            "category_points": points_by_category,
+            "thresholds": {"needs_attention": 2, "at_risk": 6},
+        },
+        "trends": trends,
         "risk_count": len(signals),
-        "ai_prediction": ai_prediction,
         "loan_readiness": loan_readiness,
+    }
+
+
+def build_loan_scenario(
+    db,
+    business_id,
+    proposed_amount: Decimal,
+    proposed_monthly_payment: Decimal,
+) -> dict:
+    """Assess a proposed payment against recent OCF, without implying approval."""
+    history = get_monthly_history(db, business_id)
+    if len(history) < 3:
+        return {
+            "available": False,
+            "status": "insufficient_history",
+            "months_available": len(history),
+            "required_months": 3,
+            "message": "At least three completed months are needed for a repayment scenario.",
+        }
+
+    recent_months = history[-6:]
+    monthly_operating_cash_flow = sum(
+        (_decimal(month.get("operating_cash_flow")) for month in recent_months), ZERO
+    ) / Decimal(len(recent_months))
+    remaining_cash_flow = monthly_operating_cash_flow - proposed_monthly_payment
+    coverage_ratio = (
+        _round_money(monthly_operating_cash_flow / proposed_monthly_payment)
+        if proposed_monthly_payment > ZERO
+        else None
+    )
+
+    if monthly_operating_cash_flow <= ZERO or remaining_cash_flow < ZERO:
+        assessment = "Strained"
+    elif coverage_ratio is not None and coverage_ratio < Decimal("1.5"):
+        assessment = "Caution"
+    else:
+        assessment = "Within observed cash flow"
+
+    return {
+        "available": True,
+        "status": "scenario_estimate",
+        "proposed_amount": _round_money(proposed_amount),
+        "proposed_monthly_payment": _round_money(proposed_monthly_payment),
+        "monthly_operating_cash_flow": _round_money(monthly_operating_cash_flow),
+        "remaining_monthly_cash_flow": _round_money(remaining_cash_flow),
+        "payment_coverage_ratio": coverage_ratio,
+        "assessment": assessment,
+        "months_used": len(recent_months),
+        "message": (
+            "Illustrative comparison against recent operating cash flow only. "
+            "Existing scheduled debt payments, interest-rate terms, fees, seasonality, "
+            "and lender criteria are not fully represented; this is not a lending decision."
+        ),
     }

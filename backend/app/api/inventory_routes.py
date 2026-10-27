@@ -13,7 +13,13 @@ from app.models.transaction import Transaction, TransactionType
 from app.schemas.inventory import InventoryItemCreate, InventoryItemOut
 from app.schemas.inventory import InventoryReconciliationCreate
 from app.services import inventory
-from app.services.accounting import AccountingEquationError, apply_transaction, get_balances
+from app.services.accounting import (
+    AccountingEquationError,
+    apply_transaction,
+    build_effects,
+    get_balances,
+)
+from app.services.journal import record_journal_entry
 
 router = APIRouter(prefix="/business", tags=["inventory"])
 
@@ -107,6 +113,15 @@ def reconcile_inventory(
             description=adjustment.description,
         )
         db.add(transaction)
+        db.flush()
+        record_journal_entry(
+            db,
+            business_id,
+            transaction.transaction_date,
+            build_effects(adjustment),
+            description=adjustment.description,
+            transaction_id=transaction.id,
+        )
         db.commit()
         db.refresh(item)
         return item

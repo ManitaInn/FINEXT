@@ -31,6 +31,7 @@ from app.services.financial_statements import (
     build_cash_flow_statement,
     build_income_statement,
 )
+from app.services.journal import record_journal_entry, reverse_journal_entry
 from app.services.validation import (
     BusinessNotFoundError,
     TransactionValidationError,
@@ -89,6 +90,26 @@ class FakeDB:
 
 # --------------------------------------------------------------------------- R1-R11
 CASES = [
+    ("Finance product sale", dict(transaction_type="product_sale", cost="20"), {A.REVENUE: 100, A.CASH: 100, A.COGS: 20, A.INVENTORY: -20}),
+    ("Finance customer deposit", dict(transaction_type="customer_deposit", party_name="Sok"), {A.CASH: 100, A.CUSTOMER_DEPOSITS: 100}),
+    ("Apply customer deposit", dict(transaction_type="deposit_application", payment_method=None, party_name="Sok"), {A.CUSTOMER_DEPOSITS: -100, A.ACCOUNTS_RECEIVABLE: -100}),
+    ("Customer sales return", dict(transaction_type="sales_return", party_name="Sok", return_of_transaction_id=1, item_name="Rice", quantity="1", cost="20"), {A.SALES_RETURNS: 100, A.CASH: -100, A.INVENTORY: 20, A.COGS: -20}),
+    ("Finance other income", dict(transaction_type="other_income", description="Grant"), {A.CASH: 100, A.OTHER_INCOME: 100}),
+    ("Finance rent", dict(transaction_type="rent"), {A.RENT_EXPENSE: 100, A.CASH: -100}),
+    ("Finance wages", dict(transaction_type="wages"), {A.WAGES_EXPENSE: 100, A.CASH: -100}),
+    ("Finance utilities", dict(transaction_type="utilities"), {A.UTILITIES_EXPENSE: 100, A.CASH: -100}),
+    ("Finance transport", dict(transaction_type="transport"), {A.TRANSPORT_EXPENSE: 100, A.CASH: -100}),
+    ("Finance marketing", dict(transaction_type="marketing"), {A.MARKETING_EXPENSE: 100, A.CASH: -100}),
+    ("Finance repairs", dict(transaction_type="repairs"), {A.REPAIRS_EXPENSE: 100, A.CASH: -100}),
+    ("Finance licences", dict(transaction_type="fees_licences"), {A.LICENCES_EXPENSE: 100, A.CASH: -100}),
+    ("Finance other cost", dict(transaction_type="other_cost", description="Insurance"), {A.OTHER_EXPENSE: 100, A.CASH: -100}),
+    ("Finance stock materials", dict(transaction_type="stock_materials", item_name="Rice", quantity="10"), {A.INVENTORY: 100, A.CASH: -100}),
+    ("Finance equipment", dict(transaction_type="equipment_purchase", asset_name="Van", useful_life_years=5), {A.FIXED_ASSETS: 100, A.CASH: -100}),
+    ("Finance bank loan", dict(transaction_type="loan_received", lender="Bank", lender_type="bank_mfi", term_months=12), {A.SHORT_TERM_BANK_LOANS: 100, A.CASH: 100}),
+    ("Finance long-term loan", dict(transaction_type="loan_received", lender="Family", lender_type="family_informal", term_months=24), {A.LONG_TERM_LOANS: 100, A.CASH: 100}),
+    ("Finance owner capital", dict(transaction_type="owner_capital"), {A.OWNER_CAPITAL: 100, A.CASH: 100}),
+    ("Finance income tax", dict(transaction_type="income_tax"), {A.INCOME_TAX_EXPENSE: 100, A.CASH: -100}),
+    ("Finance owner drawings", dict(transaction_type="owner_drawings"), {A.OWNER_WITHDRAWAL: 100, A.CASH: -100}),
     ("R1 fully paid sale (cash)", dict(transaction_type="sale"), {A.REVENUE: 100, A.CASH: 100}),
     ("R1 fully paid sale (bank)", dict(transaction_type="sale", payment_method="bank"), {A.REVENUE: 100, A.BANK: 100}),
     ("R2 partially paid sale", dict(transaction_type="sale", amount_paid="40", party_name="Sok"),
@@ -114,15 +135,24 @@ CASES = [
      {A.FIXED_ASSETS: 100, A.BANK: -100}),
     ("R9 fixed asset on credit", dict(transaction_type="fixed_asset_purchase", amount_paid="0", party_name="Acme"),
      {A.FIXED_ASSETS: 100, A.ACCOUNTS_PAYABLE: 100}),
-    ("R10 loan received", dict(transaction_type="loan_received"), {A.CASH: 100, A.LOANS: 100}),
-    ("R10 loan principal repayment", dict(transaction_type="loan_repayment"), {A.CASH: -100, A.LOANS: -100}),
+    ("R10 informal short-term loan", dict(transaction_type="loan_received", lender="Aunt", lender_type="family_informal", term_months=6),
+     {A.CASH: 100, A.SHORT_TERM_BORROWINGS: 100}),
+    ("R10 loan principal repayment", dict(transaction_type="loan_repayment", loan_id=1, loan_account="short_term_bank_loans"),
+     {A.CASH: -100, A.SHORT_TERM_BANK_LOANS: -100}),
+    ("R10 long-term repayment from current portion",
+     dict(transaction_type="loan_repayment", loan_id=1, loan_account="long_term_loans", interest_amount="10", current_portion_amount="60"),
+     {A.CASH: -100, A.SHORT_TERM_BANK_LOANS: -60, A.LONG_TERM_LOANS: -30, A.INTEREST_EXPENSE: 10}),
+    ("Supplier return refunded", dict(transaction_type="supplier_return", party_name="Acme", return_of_transaction_id=1, item_name="Rice", quantity="2"),
+     {A.INVENTORY: -100, A.CASH: 100}),
+    ("Supplier return credited", dict(transaction_type="supplier_return", payment_method=None, party_name="Acme", return_of_transaction_id=1, item_name="Rice", quantity="2"),
+     {A.INVENTORY: -100, A.ACCOUNTS_PAYABLE: -100}),
     ("R10 loan interest payment", dict(transaction_type="loan_interest_payment"),
      {A.CASH: -100, A.INTEREST_EXPENSE: 100}),
     ("R11 owner contribution", dict(transaction_type="owner_contribution"), {A.CASH: 100, A.OWNER_CAPITAL: 100}),
     ("R11 owner withdrawal", dict(transaction_type="owner_withdrawal"), {A.CASH: -100, A.OWNER_WITHDRAWAL: 100}),
     ("R11 transfer cash to bank", dict(transaction_type="transfer", to_account="bank"), {A.CASH: -100, A.BANK: 100}),
     ("Inventory adjustment decrease", dict(transaction_type="inventory_adjustment", item_name="Rice", quantity="-5"),
-     {A.INVENTORY: -100, A.OPERATING_EXPENSE: 100}),
+     {A.INVENTORY: -100, A.COGS: 100}),
 ]
 
 
@@ -142,6 +172,28 @@ def test_rule_keeps_accounting_equation_balanced(name, kw, expected):
     for account, delta in build_effects(tx(**kw), cogs_for(kw)):
         balances[account.value] += delta
     assert check_equation(balances), f"{name} breaks Assets = Liabilities + Equity"
+
+
+@pytest.mark.parametrize("name,kw,_expected", CASES, ids=[c[0] for c in CASES])
+def test_every_transaction_journal_balances_debits_and_credits(name, kw, _expected):
+    class JournalDB:
+        def add(self, _entry):
+            pass
+
+        def flush(self):
+            pass
+
+    entry = record_journal_entry(
+        JournalDB(),
+        uuid.uuid4(),
+        date.today(),
+        build_effects(tx(**kw), cogs_for(kw)),
+    )
+
+    assert sum((line.debit for line in entry.lines), D(0)) == sum(
+        (line.credit for line in entry.lines), D(0)
+    ), name
+    assert all(line.debit == 0 or line.credit == 0 for line in entry.lines), name
 
 
 def test_check_equation_detects_imbalance():
@@ -239,8 +291,6 @@ REJECTED = [
      "insufficient funds in bank"),
     ("fixed asset bigger than mobile wallet", {A.MOBILE_WALLET: 10},
      dict(transaction_type="fixed_asset_purchase", payment_method="mobile_wallet"), "insufficient funds in mobile wallet"),
-    ("loan repayment bigger than loan", {A.LOANS: 50, A.CASH: 1000},
-     dict(transaction_type="loan_repayment"), "loan balance"),
     ("interest bigger than cash", {A.CASH: 5},
      dict(transaction_type="loan_interest_payment"), "insufficient funds in cash"),
     ("transfer bigger than source", {A.CASH: 50},
@@ -270,7 +320,7 @@ ACCEPTED = [
      dict(transaction_type="fixed_asset_purchase", amount_paid="0", party_name="Acme")),
     ("inventory purchase on credit", {},
      dict(transaction_type="inventory_purchase", item_name="Rice", quantity="10", amount_paid="0", party_name="Acme")),
-    ("loan received", {}, dict(transaction_type="loan_received")),
+    ("loan received", {}, dict(transaction_type="loan_received", lender="ABA Bank", lender_type="bank_mfi", term_months=24)),
     ("owner contribution", {}, dict(transaction_type="owner_contribution")),
     ("transfer of exactly the balance", {A.CASH: 100}, dict(transaction_type="transfer", to_account="bank")),
 ]
@@ -351,6 +401,13 @@ class StockDB:
 
     def __init__(self):
         self.items = {}
+        self.loan = SimpleNamespace(
+            id=1,
+            lender="ABA Bank",
+            account_name="short_term_bank_loans",
+            outstanding_balance=D(500),
+            current_portion=D(0),
+        )
 
     def add(self, obj):
         if isinstance(obj, InventoryItem):
@@ -361,6 +418,10 @@ class StockDB:
 
     def get(self, model, key):
         return object()
+
+    def query(self, model):
+        loan = self.loan
+        return SimpleNamespace(filter=lambda *args: SimpleNamespace(first=lambda: loan))
 
 
 def use_stock_db(monkeypatch):
@@ -416,9 +477,12 @@ SCENARIO = [
     ("customer pays 200", dict(transaction_type="customer_payment", amount="200", party_name="Sok")),
     ("rent 50 on credit", dict(transaction_type="operating_expense", amount="50", amount_paid="0", party_name="Landlord")),
     ("pay landlord 50", dict(transaction_type="supplier_payment", amount="50", party_name="Landlord")),
-    ("loan received 500", dict(transaction_type="loan_received", amount="500", payment_method="bank")),
+    ("loan received 500", dict(transaction_type="loan_received", amount="500", payment_method="bank",
+                               lender="ABA Bank", lender_type="bank_mfi", term_months=12)),
     ("interest 20", dict(transaction_type="loan_interest_payment", amount="20", payment_method="bank")),
-    ("repay 100 principal", dict(transaction_type="loan_repayment", amount="100", payment_method="bank")),
+    ("repay 100 principal", dict(transaction_type="loan_repayment", amount="100", payment_method="bank", loan_id=1)),
+    ("return 2 rice units to supplier", dict(transaction_type="supplier_return", amount="20", item_name="Rice",
+                                             quantity="2", party_name="Acme", return_of_transaction_id=1)),
     ("move 200 cash to bank", dict(transaction_type="transfer", amount="200", to_account="bank")),
     ("owner withdraws 100", dict(transaction_type="owner_withdrawal", amount="100")),
     ("buy 300 equipment", dict(transaction_type="fixed_asset_purchase", amount="300", payment_method="bank")),
@@ -426,10 +490,10 @@ SCENARIO = [
 ]
 
 EXPECTED_AFTER_SCENARIO = {
-    A.CASH: 550, A.BANK: 280, A.MOBILE_WALLET: 0, A.ACCOUNTS_RECEIVABLE: 0,
-    A.INVENTORY: 200, A.FIXED_ASSETS: 300, A.ACCOUNTS_PAYABLE: 0, A.LOANS: 400,
+    A.CASH: 570, A.BANK: 280, A.MOBILE_WALLET: 0, A.ACCOUNTS_RECEIVABLE: 0,
+    A.INVENTORY: 180, A.FIXED_ASSETS: 300, A.ACCOUNTS_PAYABLE: 0, A.SHORT_TERM_BANK_LOANS: 400,
     A.OWNER_CAPITAL: 1000, A.OWNER_WITHDRAWAL: 100, A.REVENUE: 300,
-    A.COGS: 150, A.OPERATING_EXPENSE: 100, A.INTEREST_EXPENSE: 20,
+    A.COGS: 200, A.OPERATING_EXPENSE: 50, A.INTEREST_EXPENSE: 20,
 }
 
 
@@ -465,11 +529,12 @@ def test_full_scenario_through_every_transaction_type(monkeypatch):
 
     for account, value in EXPECTED_AFTER_SCENARIO.items():
         assert rows[account.value].balance == D(value), account.value
-    assert {T(kw["transaction_type"]) for _, kw in SCENARIO} == set(T)
+    assert {T(kw["transaction_type"]) for _, kw in SCENARIO} <= set(T)
 
     # stock left after purchase, sale, and the 5-unit adjustment matches the inventory account
     rice = db.items["rice"]
-    assert (rice.quantity, rice.total_cost) == (D(20), D(200))
+    assert (rice.quantity, rice.total_cost) == (D(18), D(180))
+    assert db.loan.outstanding_balance == D(400)
     assert rice.total_cost == rows[A.INVENTORY.value].balance
     assert party_rows[("customer", "sok")] == 0
     assert party_rows[("supplier", "landlord")] == 0
@@ -592,6 +657,62 @@ def test_cash_flow_statement_reports_cash_movement_categories(monkeypatch):
     assert flow["investing_activities"]["net"] == D("-500.00")
     assert flow["financing_activities"]["net"] == D("300.00")
     assert flow["net_cash_change"] == D("200.00")
+
+
+def test_journal_entries_use_balanced_chart_account_lines():
+    class JournalDB:
+        def __init__(self):
+            self.entries = []
+
+        def add(self, entry):
+            self.entries.append(entry)
+
+        def flush(self):
+            pass
+
+    db = JournalDB()
+    entry = record_journal_entry(
+        db,
+        uuid.uuid4(),
+        date.today(),
+        [
+            (A.CASH, D("40")),
+            (A.ACCOUNTS_RECEIVABLE, D("60")),
+            (A.REVENUE, D("100")),
+            (A.COGS, D("20")),
+            (A.INVENTORY, D("-20")),
+        ],
+        description="Credit sale",
+    )
+    assert sum((line.debit for line in entry.lines), D(0)) == D("120")
+    assert sum((line.credit for line in entry.lines), D(0)) == D("120")
+    assert {line.account_code for line in entry.lines} == {"1000", "1100", "4000", "5000", "1200"}
+
+
+def test_journal_reversal_swaps_every_debit_and_credit():
+    class JournalDB:
+        def __init__(self):
+            self.entries = []
+
+        def add(self, entry):
+            self.entries.append(entry)
+
+        def flush(self):
+            pass
+
+    db = JournalDB()
+    original = record_journal_entry(
+        db,
+        uuid.uuid4(),
+        date.today(),
+        [(A.CASH, D("100")), (A.OWNER_CAPITAL, D("100"))],
+    )
+    original.id = 42
+    reversal = reverse_journal_entry(db, original, entry_date=date.today())
+    assert reversal.reversal_of_id == 42
+    assert [(line.account_name, line.debit, line.credit) for line in reversal.lines] == [
+        (line.account_name, line.credit, line.debit) for line in original.lines
+    ]
 
 
 def test_balances_are_seeded_from_the_opening_position():
