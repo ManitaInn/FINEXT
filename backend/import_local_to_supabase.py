@@ -18,7 +18,7 @@ from decimal import Decimal
 from sqlalchemy import func, select
 
 from app.database import Base, LocalSession, init_schema, local_engine, primary_available, primary_engine
-from app.models import (  # noqa: F401  (register every table on Base.metadata)
+from app.tables import (  # noqa: F401  (register every table on Base.metadata)
     account_balance,
     auth,
     business,

@@ -37,7 +37,7 @@ const TRANSACTION_OPTIONS: { value: TransactionType; label: string; direction: "
   { value: "inventory_sold", label: "Inventory sold", direction: "out" },
   { value: "supplier_payment", label: "Supplier payment", direction: "out" },
   { value: "fixed_asset_purchase", label: "Fixed asset purchase", direction: "out" },
-  { value: "loan_repayment", label: "Loan principal repayment", direction: "out" },
+  { value: "loan_repayment", label: "Loan repayment", direction: "out" },
   { value: "loan_interest_payment", label: "Loan interest payment", direction: "out" },
   { value: "owner_withdrawal", label: "Owner withdrawal", direction: "out" },
   { value: "transfer", label: "Account transfer", direction: "transfer" },

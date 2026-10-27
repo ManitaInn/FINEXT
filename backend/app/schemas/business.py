@@ -76,6 +76,9 @@ class OpeningPositionCreate(BaseModel):
     short_term_bank_loans: Optional[Decimal] = Field(default=None, ge=0, max_digits=14, decimal_places=2)
     short_term_borrowings: Optional[Decimal] = Field(default=None, ge=0, max_digits=14, decimal_places=2)
     long_term_loans: Optional[Decimal] = Field(default=None, ge=0, max_digits=14, decimal_places=2)
+    # Months left to repay the long-term loans from the opening date; month-end uses it to move
+    # the part due within 12 months to short-term loans.
+    long_term_loans_term_months: Optional[int] = Field(default=None, ge=1, le=600)
     lease_obligations: Optional[Decimal] = Field(default=None, ge=0, max_digits=14, decimal_places=2)
     accounts_payable: Optional[Decimal] = Field(default=None, ge=0, max_digits=14, decimal_places=2)
     customer_deposits: Optional[Decimal] = Field(default=None, ge=0, max_digits=14, decimal_places=2)
@@ -117,6 +120,10 @@ class OpeningPositionCreate(BaseModel):
         )
         if self.owners_equity is not None and assets != liabilities + equity:
             raise ValueError("opening balances must satisfy assets = liabilities + owners_equity")
+        if (self.long_term_loans or Decimal("0")) > 0 and self.long_term_loans_term_months is None:
+            raise ValueError("enter the months left to repay the long-term loans")
+        if not self.long_term_loans and self.long_term_loans_term_months is not None:
+            raise ValueError("long_term_loans_term_months only applies when there are long-term loans")
 
         self._validate_party_allocations(
             self.customer_receivables, self.accounts_receivable, "customer_receivables"

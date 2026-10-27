@@ -122,6 +122,7 @@ export interface OpeningPositionCreate {
   short_term_bank_loans?: DecimalInput | null;
   short_term_borrowings?: DecimalInput | null;
   long_term_loans?: DecimalInput | null;
+  long_term_loans_term_months?: number | null;
   lease_obligations?: DecimalInput | null;
   accounts_payable?: DecimalInput | null;
   customer_deposits?: DecimalInput | null;
@@ -244,7 +245,13 @@ export interface MonthEndPreview {
     amount: DecimalValue;
     current_portion_after: DecimalValue;
   }>;
-  loan_reclassifications_skipped: Array<{ loan_id: number; lender: string; reason: string }>;
+  loan_reclassifications_skipped: Array<{
+    loan_id: number;
+    lender: string;
+    reason: string;
+    start_date: string;
+    outstanding_balance: DecimalValue;
+  }>;
   journal_lines: Array<{ account: string; change: DecimalValue }>;
 }
 
@@ -421,7 +428,54 @@ export interface RepaymentCapacity {
   months_used: number;
 }
 
+export type DebtZone = "green" | "yellow" | "red" | "unavailable";
+
+export interface DebtCheck {
+  key: string;
+  label: string;
+  value: DecimalValue | null;
+  unit: "x" | "%" | "money";
+  status: DebtZone;
+  rule: string;
+}
+
+export interface BorrowingLevel {
+  additional_debt: DecimalValue;
+  additional_monthly_payment: DecimalValue | null;
+  by_term: Record<"12" | "24" | "36", DecimalValue | null>;
+}
+
+export interface DebtAssessment {
+  over_indebtedness: {
+    status: "no_debt" | "healthy" | "approaching" | "over_indebted";
+    label: string;
+    reasons: string[];
+    checks: DebtCheck[];
+  };
+  borrowing: {
+    recommendation: "can_borrow" | "caution" | "do_not_borrow" | "insufficient_history";
+    label: string;
+    reasons: string[];
+    capacity: { comfortable: BorrowingLevel; maximum: BorrowingLevel };
+  };
+  basis: {
+    months_used: number;
+    completed_months: number;
+    debt: DecimalValue;
+    total_assets: DecimalValue;
+    equity: DecimalValue;
+    monthly_ebitda: DecimalValue | null;
+    monthly_debt_service: DecimalValue;
+  };
+  note: string;
+}
+
 export interface LoanScenarioAssessment {
+  debt_after_loan?: {
+    after: Record<"debt_to_equity" | "debt_to_asset" | "debt_service_coverage", DecimalValue | null>;
+    zones: Record<"debt_to_equity" | "debt_to_asset" | "debt_service_coverage", DebtZone>;
+    verdict: string;
+  };
   available: boolean;
   status: "scenario_estimate" | "insufficient_history";
   proposed_amount?: DecimalValue;
@@ -469,6 +523,7 @@ export interface RiskAnalysis {
   trends: RiskTrends;
   risk_count: number;
   loan_readiness?: LoanReadinessProfile;
+  debt_assessment?: DebtAssessment;
 }
 
 export interface PlatformPolicySection {
@@ -663,6 +718,12 @@ export const api = {
 
   listLoans: (businessId: UUID) =>
     request<LoanRecord[]>(`/business/${encodeURIComponent(businessId)}/loans`),
+
+  setLoanTerm: (businessId: UUID, loanId: number, termMonths: number) =>
+    request<LoanRecord>(
+      `/business/${encodeURIComponent(businessId)}/loans/${loanId}`,
+      { method: "PATCH", body: JSON.stringify({ term_months: termMonths }) },
+    ),
 
   previewMonthEnd: (businessId: UUID, payload: MonthEndCloseRequest) =>
     request<MonthEndPreview>(

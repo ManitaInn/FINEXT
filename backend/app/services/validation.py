@@ -1,10 +1,10 @@
 """Business-rule validation that needs database state (balances, stock, business existence)."""
 from sqlalchemy.orm import Session
 
-from app.models.account_balance import AccountName as A
-from app.models.business import Business
-from app.models.loan import LoanRecord
-from app.models.transaction import Transaction, TransactionType as T
+from app.tables.account_balance import AccountName as A
+from app.tables.business import Business
+from app.tables.loan import LoanRecord
+from app.tables.transaction import Transaction, TransactionType as T
 from app.schemas.transaction import TransactionCreate
 from app.services import inventory, party_ledger
 from app.services.accounting import build_effects, get_balances

@@ -9,14 +9,14 @@ from app.api.business_routes import save_opening_position
 from app.api.month_end_routes import close_month, preview_month_end
 from app.api.transaction_routes import create_transaction, list_transactions, reverse_transaction
 from app.database import Base
-from app.models.account_balance import AccountBalance
-from app.models.business import Business
-from app.models.fixed_asset import FixedAsset
-from app.models.inventory_item import InventoryItem
-from app.models.journal_entry import JournalEntry
-from app.models.loan import LoanRecord
-from app.models.month_end_close import MonthEndClose
-from app.models.transaction import Transaction
+from app.tables.account_balance import AccountBalance
+from app.tables.business import Business
+from app.tables.fixed_asset import FixedAsset
+from app.tables.inventory_item import InventoryItem
+from app.tables.journal_entry import JournalEntry
+from app.tables.loan import LoanRecord
+from app.tables.month_end_close import MonthEndClose
+from app.tables.transaction import Transaction
 from app.schemas.business import OpeningPositionCreate
 from app.schemas.month_end import MonthEndCloseRequest
 from app.schemas.transaction import TransactionCreate

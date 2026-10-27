@@ -3,15 +3,15 @@ from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
-from app.models.account_balance import (
+from app.tables.account_balance import (
     ACCOUNT_CODES,
     ASSET_ACCOUNTS,
     EXPENSE_ACCOUNTS,
     LIABILITY_ACCOUNTS,
     AccountName,
 )
-from app.models.journal_entry import JournalEntry, JournalLine
-from app.models.transaction import Transaction
+from app.tables.journal_entry import JournalEntry, JournalLine
+from app.tables.transaction import Transaction
 from app.services.accounting import ensure_balances
 from app.services.journal import DEBIT_NORMAL_ACCOUNTS
 

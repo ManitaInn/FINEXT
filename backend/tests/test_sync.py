@@ -9,9 +9,9 @@ from sqlalchemy.orm import sessionmaker
 
 import app.database as database
 from app.api import auth_routes, business_routes, sync_routes, transaction_routes
-from app.models.journal_entry import JournalEntry, JournalLine
-from app.models.loan import LoanRecord
-from app.models.transaction import Transaction
+from app.tables.journal_entry import JournalEntry, JournalLine
+from app.tables.loan import LoanRecord
+from app.tables.transaction import Transaction
 from app.services import sync
 
 TODAY = date.today().isoformat()

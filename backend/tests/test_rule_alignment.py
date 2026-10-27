@@ -22,13 +22,13 @@ from app.api.transaction_routes import (
     settle_transaction,
 )
 from app.database import Base
-from app.models.account_balance import AccountBalance, AccountName as A
-from app.models.business import Business
-from app.models.inventory_item import InventoryItem
-from app.models.loan import LoanRecord
-from app.models.opening_position import OpeningPosition
-from app.models.party_balance import PartyBalance
-from app.models.transaction import Transaction
+from app.tables.account_balance import AccountBalance, AccountName as A
+from app.tables.business import Business
+from app.tables.inventory_item import InventoryItem
+from app.tables.loan import LoanRecord
+from app.tables.opening_position import OpeningPosition
+from app.tables.party_balance import PartyBalance
+from app.tables.transaction import Transaction
 from app.schemas.business import OpeningPositionCreate
 from app.schemas.month_end import MonthEndCloseRequest
 from app.schemas.transaction import TransactionCreate
@@ -330,3 +330,75 @@ def test_triggers_flag_profit_without_cash_sales_spike_and_new_loan_while_weak(d
     assert signals[2]["severity"] == "high"  # 2100 is more than double the 1000 average
     assert signals[2]["category"] == "Record check"
     assert signals[14]["severity"] == "high" and "DSCR is 1.10x" in signals[14]["detected_pattern"]
+
+
+# --------------------------------------------------------------------------- found by the full-app check
+def test_reversal_works_when_a_product_sale_has_no_tracked_item(db):
+    business = _business(db)
+    _post(db, business, transaction_type="stock_materials", amount="300.00", payment_method="cash",
+          item_name="Rice", quantity="10")
+    # A sale entered with a cost but no product name moves no tracked stock.
+    _post(db, business, transaction_type="product_sale", amount="400.00", cost="200.00", payment_method="cash")
+    drawing = _post(db, business, transaction_type="owner_drawings", amount="50.00", payment_method="cash")
+    reversal = reverse_transaction(business.id, drawing.id, db, business)
+    assert reversal.reversal_of_id == drawing.id
+
+
+def test_statements_compare_whole_calendar_months_of_different_lengths(db):
+    from app.api.financial_statements_routes import get_financial_statements
+
+    business = _business(db)
+    september = get_financial_statements(
+        business.id, date(2026, 9, 1), date(2026, 9, 30), date(2026, 8, 1), date(2026, 8, 31), db, business
+    )
+    assert september["periods"]["prior_start"] == date(2026, 8, 1)
+    with pytest.raises(HTTPException):
+        get_financial_statements(
+            business.id, date(2026, 9, 1), date(2026, 9, 30), date(2026, 8, 5), date(2026, 8, 31), db, business
+        )
+
+
+# --------------------------------------------------------------------------- opening long-term loans
+def test_opening_long_term_loans_need_a_term_and_are_reclassified_at_month_end(db):
+    with pytest.raises(ValidationError, match="months left to repay"):
+        OpeningPositionCreate(entry_method="start_fresh", cash="3000.00", long_term_loans="2400.00", owners_equity="600.00")
+
+    business = Business(
+        business_name="Opening loan shop", owner_name="Owner", contact="opening-loan@example.com",
+        business_type="retail", location="Test", registration_status="unregistered", years_of_operation=1,
+    )
+    db.add(business)
+    db.commit()
+    period = (date.today().replace(day=1) - timedelta(days=1)).replace(day=1)
+    save_opening_position(
+        db,
+        business.id,
+        OpeningPositionCreate(
+            entry_method="historical", as_of_date=period - timedelta(days=1), cash="3000.00",
+            long_term_loans="2400.00", long_term_loans_term_months=24, owners_equity="600.00",
+        ),
+    )
+    loan = db.query(LoanRecord).filter_by(business_id=business.id, account_name="long_term_loans").one()
+    assert loan.term_months == 24
+
+    close_month(business.id, MonthEndCloseRequest(period=period), db, business)
+    db.refresh(loan)
+    assert loan.current_portion == D("1200.00")  # 12 of the 24 monthly instalments of 100
+    assert _balances(db, business)[A.SHORT_TERM_BANK_LOANS.value] == D("1200.00")
+
+
+def test_a_loan_without_a_term_can_be_given_one_once(db):
+    from app.api.transaction_routes import LoanTermUpdate, set_loan_term
+
+    business = _business(db)
+    loan = LoanRecord(
+        business_id=business.id, lender="Opening long-term loan", account_name="long_term_loans",
+        principal=D("1000"), outstanding_balance=D("1000"), start_date=date.today(),
+    )
+    db.add(loan)
+    db.commit()
+    updated = set_loan_term(business.id, loan.id, LoanTermUpdate(term_months=20), db, business)
+    assert updated["term_months"] == 20
+    with pytest.raises(HTTPException) as exc:
+        set_loan_term(business.id, loan.id, LoanTermUpdate(term_months=30), db, business)
+    assert exc.value.status_code == 409

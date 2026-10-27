@@ -28,6 +28,9 @@ OPENING_ALIASES = {
     "short_term_bank_loans": ("short-term bank loans", "short term bank loans"),
     "short_term_borrowings": ("short-term borrowings", "short term borrowings"),
     "long_term_loans": ("long-term loans", "long term loans"),
+    "long_term_loans_term_months": (
+        "months left on long-term loans", "long-term loan months left", "long-term loan term", "long term loan term",
+    ),
     "lease_obligations": ("lease obligations",),
     "accounts_payable": ("accounts payable", "payables", "ap", "supplier balances"),
     "customer_deposits": ("customer deposits", "customer advances"),
@@ -82,6 +85,7 @@ OPENING_NUMERIC_FIELDS = {
     "short_term_bank_loans",
     "short_term_borrowings",
     "long_term_loans",
+    "long_term_loans_term_months",
     "lease_obligations",
     "accounts_payable",
     "customer_deposits",

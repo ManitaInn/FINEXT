@@ -12,8 +12,8 @@ from app.api.business_routes import (
     upload_business_document,
 )
 from app.database import Base
-from app.models.business import Business
-from app.models.business_document import BusinessDocument, BusinessDocumentType
+from app.tables.business import Business
+from app.tables.business_document import BusinessDocument, BusinessDocumentType
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 

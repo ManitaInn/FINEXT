@@ -11,21 +11,21 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from app.models.account_balance import (
+from app.tables.account_balance import (
     ASSET_ACCOUNTS,
     EXPENSE_ACCOUNTS,
     LIABILITY_ACCOUNTS,
     AccountBalance,
     AccountName as A,
 )
-from app.models.inventory_item import InventoryItem
-from app.models.fixed_asset import FixedAsset
-from app.models.journal_entry import JournalEntry
-from app.models.loan import LoanRecord
-from app.models.month_end_close import MonthEndClose
-from app.models.opening_position import OpeningPosition
-from app.models.party_balance import PartyBalance
-from app.models.transaction import (
+from app.tables.inventory_item import InventoryItem
+from app.tables.fixed_asset import FixedAsset
+from app.tables.journal_entry import JournalEntry
+from app.tables.loan import LoanRecord
+from app.tables.month_end_close import MonthEndClose
+from app.tables.opening_position import OpeningPosition
+from app.tables.party_balance import PartyBalance
+from app.tables.transaction import (
     EXPENSE_TRANSACTION_ACCOUNTS,
     PARTIAL_PAYMENT_TYPES,
     PaymentMethod,
@@ -463,7 +463,7 @@ def rebuild_derived_state(db: Session, business_id: UUID, all_transactions, rema
             T.SALES_RETURN,
             T.SUPPLIER_RETURN,
             T.INVENTORY_ADJUSTMENT,
-        }:
+        } or not item_name:  # product sales and returns without a tracked item move no stock
             return
         state = inventory_state.get(inventory.item_key(item_name))
         if state is None:

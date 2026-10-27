@@ -67,6 +67,7 @@ export default function MonthEndPage({ businessId }: MonthEndPageProps) {
   const [prepaidReleases, setPrepaidReleases] = useState<ExpenseDraft[]>([]);
   const [stockCounts, setStockCounts] = useState<StockDraft[]>([]);
   const [preview, setPreview] = useState<MonthEndPreview | null>(null);
+  const [termInputs, setTermInputs] = useState<Record<number, string>>({});
   const [previewRequest, setPreviewRequest] = useState<MonthEndCloseRequest | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -148,6 +149,21 @@ export default function MonthEndPage({ businessId }: MonthEndPageProps) {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function saveLoanTerm(loanId: number) {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.setLoanTerm(businessId, loanId, Number(termInputs[loanId]));
+      setTermInputs((current) => ({ ...current, [loanId]: "" }));
+    } catch (cause) {
+      setError(describeError(cause));
+      setBusy(false);
+      return;
+    }
+    setBusy(false);
+    await runPreview();
   }
 
   async function confirmClose() {
@@ -246,7 +262,18 @@ export default function MonthEndPage({ businessId }: MonthEndPageProps) {
           {preview.depreciation.map((line) => <p className="form-footnote" key={line.asset_id}>{line.asset_name}: {line.months} month(s) · {amount(line.amount)}</p>)}
           {preview.stock_count_adjustments.map((line) => <p className="form-footnote" key={line.item_name}>{line.item_name}: {line.recorded_quantity} → {line.actual_quantity} · value change {amount(line.value_delta)}</p>)}
           {preview.loan_reclassifications.map((line) => <p className="form-footnote" key={line.loan_id}>{line.lender}: {amount(line.amount)} moved to short-term loans · due within 12 months now {amount(line.current_portion_after)}</p>)}
-          {preview.loan_reclassifications_skipped.map((line) => <p className="form-footnote" key={line.loan_id}>{line.lender}: not reclassified ({line.reason})</p>)}
+          {preview.loan_reclassifications_skipped.map((line) => (
+            <div className="party-row" key={line.loan_id}>
+              <p className="form-footnote">
+                {line.lender} ({amount(line.outstanding_balance)} outstanding) has no repayment term, so the part due within 12 months can't be worked out. Enter its term to include it.
+              </p>
+              <label className="field">
+                <span>Months to repay, counted from {line.start_date}</span>
+                <input type="number" min="1" max="600" step="1" value={termInputs[line.loan_id] ?? ""} onChange={(event) => setTermInputs((current) => ({ ...current, [line.loan_id]: event.target.value }))} placeholder="e.g. 24" />
+              </label>
+              <button className="button button-secondary" type="button" disabled={busy || !termInputs[line.loan_id]} onClick={() => void saveLoanTerm(line.loan_id)}>Save term</button>
+            </div>
+          ))}
           <div className="form-actions">
             <button className="button button-primary" type="button" disabled={busy} onClick={() => void confirmClose()}>{busy ? <LoaderCircle size={16} className="spin" /> : <Check size={16} />} Confirm and post close</button>
             <button className="button button-secondary" type="button" disabled={busy} onClick={() => { setPreview(null); setPreviewRequest(null); }}>Discard preview</button>

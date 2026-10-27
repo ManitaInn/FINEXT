@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useState, type FormEvent } from "react";
 import { ArrowRight, LoaderCircle, Plus, RotateCcw, Trash2 } from "lucide-react";
 
 import { api, type OpeningInventoryItem, type OpeningPosition, type OpeningPositionCreate, type PartyOpeningBalance, type UUID } from "../lib/api";
@@ -55,6 +55,7 @@ export default function OpeningPositionPage({ businessId, onComplete }: OpeningP
   const [entryMethod, setEntryMethod] = useState<OpeningPositionCreate["entry_method"]>("start_fresh");
   const [asOfDate, setAsOfDate] = useState("");
   const [values, setValues] = useState<Record<string, string>>({});
+  const [longTermMonths, setLongTermMonths] = useState("");
   const [customers, setCustomers] = useState<PartyOpeningBalance[]>([]);
   const [customerDeposits, setCustomerDeposits] = useState<PartyOpeningBalance[]>([]);
   const [suppliers, setSuppliers] = useState<PartyOpeningBalance[]>([]);
@@ -72,6 +73,7 @@ export default function OpeningPositionPage({ businessId, onComplete }: OpeningP
   const populatedInventoryItems = openingInventoryItems.filter((item) => item.item_name.trim() && item.quantity !== "" && item.unit_cost !== "");
   const openingInventoryTotal = populatedInventoryItems.reduce((total, item) => total + Number(item.quantity) * Number(item.unit_cost), 0).toFixed(2);
   const hasOpeningInventoryTotal = populatedInventoryItems.length > 0;
+  const hasLongTermLoans = visibleFields.some((field) => field.key === "long_term_loans") && Number(values.long_term_loans || 0) > 0;
 
   useEffect(() => {
     let current = true;
@@ -111,6 +113,9 @@ export default function OpeningPositionPage({ businessId, onComplete }: OpeningP
     for (const { key } of visibleFields) {
       if (values[key]) (payload as any)[key] = values[key];
     }
+    if (payload.long_term_loans && Number(payload.long_term_loans) > 0) {
+      payload.long_term_loans_term_months = Number(longTermMonths);
+    }
     if (!isFresh) {
       payload.customer_receivables = customers.filter((item) => item.party_name.trim() && item.amount !== "");
       payload.customer_deposit_balances = customerDeposits.filter((item) => item.party_name.trim() && item.amount !== "");
@@ -140,6 +145,7 @@ export default function OpeningPositionPage({ businessId, onComplete }: OpeningP
           <div className="saved-position-top"><div><span className="eyebrow">OPENING POSITION SET</span><h2>{saved.as_of_date || "Starting balances"}</h2></div><span className="status-pill status-good">Saved</span></div>
           <div className="balance-chip-grid">
             {BALANCE_FIELDS.filter(({ key }) => saved[key] != null).map(({ key, label }) => <div className="balance-chip" key={key}><span>{label}</span><strong>{Number(saved[key]).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></div>)}
+            {saved.long_term_loans_term_months ? <div className="balance-chip"><span>Long-term loans: months left to repay</span><strong>{saved.long_term_loans_term_months}</strong></div> : null}
           </div>
           <p className="muted-copy">Opening positions are immutable through this form. To correct one, contact the backend administrator.</p>
         </section>
@@ -166,7 +172,12 @@ export default function OpeningPositionPage({ businessId, onComplete }: OpeningP
                   <div className="section-title-row"><div><h2>{group}</h2><p>Enter the value for each account, or leave it blank.</p></div></div>
                   <div className="form-grid">
                     {visibleFields.filter((field) => field.group === group).map(({ key, label }) => (
-                      <label className="field" key={key}><span>{label}{key === "owners_equity" ? " (calculated if blank)" : ""}{key === "inventory" && hasOpeningInventoryTotal ? " (calculated)" : ""}</span><input min="0" step="0.01" type="number" inputMode="decimal" readOnly={key === "inventory" && hasOpeningInventoryTotal} value={key === "inventory" && hasOpeningInventoryTotal ? openingInventoryTotal : values[key] ?? ""} onChange={(event) => setValues((current) => ({ ...current, [key]: event.target.value }))} placeholder="0.00" /></label>
+                      <Fragment key={key}>
+                        <label className="field"><span>{label}{key === "owners_equity" ? " (calculated if blank)" : ""}{key === "inventory" && hasOpeningInventoryTotal ? " (calculated)" : ""}</span><input min="0" step="0.01" type="number" inputMode="decimal" readOnly={key === "inventory" && hasOpeningInventoryTotal} value={key === "inventory" && hasOpeningInventoryTotal ? openingInventoryTotal : values[key] ?? ""} onChange={(event) => setValues((current) => ({ ...current, [key]: event.target.value }))} placeholder="0.00" /></label>
+                        {key === "long_term_loans" && hasLongTermLoans ? (
+                          <label className="field"><span>Months left to repay the long-term loans <small>Counted from the date above; month-end moves the part due within 12 months to short-term loans</small></span><input required min="1" max="600" step="1" type="number" inputMode="numeric" value={longTermMonths} onChange={(event) => setLongTermMonths(event.target.value)} placeholder="e.g. 24" /></label>
+                        ) : null}
+                      </Fragment>
                     ))}
                   </div>
                 </section>

@@ -9,18 +9,18 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.dependencies import require_completed_setup
-from app.models.account_balance import (
+from app.tables.account_balance import (
     ASSET_ACCOUNTS,
     LIABILITY_ACCOUNTS,
     AccountName as A,
     EXPENSE_ACCOUNTS,
 )
-from app.models.business import Business
-from app.models.fixed_asset import FixedAsset
-from app.models.inventory_item import InventoryItem
-from app.models.journal_entry import JournalEntry
-from app.models.loan import LoanRecord
-from app.models.month_end_close import MonthEndClose
+from app.tables.business import Business
+from app.tables.fixed_asset import FixedAsset
+from app.tables.inventory_item import InventoryItem
+from app.tables.journal_entry import JournalEntry
+from app.tables.loan import LoanRecord
+from app.tables.month_end_close import MonthEndClose
 from app.schemas.month_end import MonthEndCloseRequest
 from app.services.accounting import check_equation, ensure_balances
 from app.services.journal import record_journal_entry
@@ -201,7 +201,15 @@ def _preview(db: Session, business_id: UUID, payload: MonthEndCloseRequest):
         target = due_within_twelve_months(loan, close_date)
         if target is None:
             if loan.outstanding_balance > ZERO:
-                skipped_loans.append({"loan_id": loan.id, "lender": loan.lender, "reason": "no loan term recorded"})
+                skipped_loans.append(
+                    {
+                        "loan_id": loan.id,
+                        "lender": loan.lender,
+                        "reason": "no loan term recorded",
+                        "start_date": loan.start_date,
+                        "outstanding_balance": loan.outstanding_balance,
+                    }
+                )
             continue
         change = (target - Decimal(loan.current_portion or 0)).quantize(CENT)
         if change == ZERO:

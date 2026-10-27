@@ -1,6 +1,6 @@
 from decimal import Decimal, ROUND_HALF_UP
 
-from app.models.account_balance import AccountName
+from app.tables.account_balance import AccountName
 from app.services.accounting import ensure_balances
 from app.services.financial_statements import (
     build_balance_sheet,
@@ -8,6 +8,7 @@ from app.services.financial_statements import (
     build_income_statement,
 )
 from app.services.ai_triggers import build_trigger_signals
+from app.services.debt_capacity import build_debt_assessment, project_new_loan
 from app.services.financial_ratios import (
     CURRENT_LIABILITY_ACCOUNTS,
     DEBT_ACCOUNTS,
@@ -331,6 +332,23 @@ def build_risk_analysis(db, business_id) -> dict:
     signals.extend(trend_signals)
     signals.extend(build_trigger_signals(db, business_id, ratio_framework))
 
+    debt_assessment = build_debt_assessment(db, business_id)
+    debt_status = debt_assessment["over_indebtedness"]
+    if debt_status["status"] in ("over_indebted", "approaching"):
+        signals.append(
+            {
+                "category": "Debt risk",
+                "severity": "high" if debt_status["status"] == "over_indebted" else "medium",
+                "metric": "over_indebtedness",
+                "value": len(debt_status["reasons"]),
+                "threshold": 1,
+                "detected_pattern": debt_status["label"],
+                "supporting_indicator": "; ".join(debt_status["reasons"]),
+                "explanation": "Debt is checked against the ratio sheet's debt limits and whether assets still cover all debts.",
+                "suggested_action": "Avoid new borrowing, retain earnings and reduce drawings until the debt tests are back within range.",
+            }
+        )
+
     # Count the strongest signal per category so overlapping checks do not
     # inflate the overall score merely by measuring the same risk twice.
     severity_points = {"low": 1, "medium": 2, "high": 3}
@@ -368,6 +386,7 @@ def build_risk_analysis(db, business_id) -> dict:
         "trends": trends,
         "risk_count": len(signals),
         "loan_readiness": loan_readiness,
+        "debt_assessment": debt_assessment,
     }
 
 
@@ -405,8 +424,12 @@ def build_loan_scenario(
         assessment = "Caution"
     else:
         assessment = "Within observed cash flow"
+    debt_after_loan = project_new_loan(
+        build_debt_assessment(db, business_id), proposed_amount, proposed_monthly_payment
+    )
 
     return {
+        "debt_after_loan": debt_after_loan,
         "available": True,
         "status": "scenario_estimate",
         "proposed_amount": _round_money(proposed_amount),

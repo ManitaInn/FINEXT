@@ -10,10 +10,10 @@ from types import SimpleNamespace
 import pytest
 from pydantic import ValidationError
 
-from app.models.account_balance import AccountName as A
-from app.models.inventory_item import InventoryItem
-from app.models.opening_position import OpeningPosition
-from app.models.transaction import TransactionType as T
+from app.tables.account_balance import AccountName as A
+from app.tables.inventory_item import InventoryItem
+from app.tables.opening_position import OpeningPosition
+from app.tables.transaction import TransactionType as T
 from app.schemas.business import OpeningPositionCreate
 from app.schemas.transaction import TransactionCreate
 from app.services import accounting, inventory, validation

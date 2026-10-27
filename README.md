@@ -1,8 +1,8 @@
 # Financial Record & Risk Assessment Platform for Retail SMEs
 
-Team: INN Manita (Backend/Accounting/Risk/AI-ML) · KIM Soklin (UX/UI & Integration) · LAI Taiseng (Frontend)
+Team: INN Manita (Backend) · LAI Taiseng (Frontend)
 
-FINEXT is a bookkeeping and inventory app for retail SMEs. The frontend is built with React, TypeScript, and Vite; the API uses FastAPI and PostgreSQL through Supabase.
+FINEXT is a bookkeeping, inventory and financial-health app for retail SMEs. The frontend is built with React, TypeScript, and Vite; the API uses FastAPI with Supabase (PostgreSQL) as its database, and keeps working on a local copy if Supabase is unreachable.
 
 ## Quick Start
 
@@ -36,7 +36,7 @@ python -m pip install -r requirements.txt
 Copy-Item .env.example .env
 ```
 
-On macOS/Linux, use `cp .env.example .env` instead of `Copy-Item`. Edit `backend/.env` and set `DATABASE_URL` to your Supabase PostgreSQL connection string. Start the API from the `backend/` directory:
+On macOS/Linux, use `cp .env.example .env` instead of `Copy-Item`. Edit `backend/.env` and set `DATABASE_URL` to your Supabase connection string: in the Supabase dashboard click **Connect** and copy the **Session pooler** URI (port 5432), with your database password in place of `[YOUR-PASSWORD]`. Never commit `backend/.env`. Start the API from the `backend/` directory:
 
 ```powershell
 python -m uvicorn app.main:app --reload

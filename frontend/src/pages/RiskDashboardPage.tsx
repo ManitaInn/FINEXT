@@ -3,6 +3,7 @@ import { Activity, AlertTriangle, CheckCircle2, RefreshCw, ShieldAlert } from "l
 
 import { api, type FinancialRatio, type LoanScenarioAssessment, type RiskAnalysis, type UUID } from "../lib/api";
 import { describeError } from "../lib/errors";
+import DebtPanel from "../components/DebtPanel";
 import LoadingState from "../components/LoadingState";
 import Notice from "../components/Notice";
 import PageHeading from "../components/PageHeading";
@@ -43,6 +44,13 @@ function signalValue(metric: string, value: string | number): string {
   if (metric.endsWith("_pct")) return `${Number(value).toFixed(2)}%`;
   if (metric === "negative_operating_cash_flow_streak") return `${value} months`;
   return money(value);
+}
+
+function zoneWord(zone: string): string {
+  if (zone === "red") return "act";
+  if (zone === "yellow") return "watch";
+  if (zone === "green") return "within range";
+  return "not available";
 }
 
 function scoreTone(label: string) {
@@ -372,9 +380,11 @@ export default function RiskDashboardPage({ businessId }: RiskDashboardPageProps
               </table>
             </div>
             <small className="ratio-framework-note">
-              Interest coverage uses quarterly EBIT ÷ recorded interest expense. DSCR uses quarterly EBITDA ÷ recorded principal and interest repayments; it is an estimate, not scheduled-debt data.
+              Interest coverage uses quarterly EBIT ÷ recorded interest expense. DSCR uses quarterly EBITDA ÷ the principal scheduled on each loan's term plus interest, so a missed repayment lowers it.
             </small>
           </section>
+
+          {data.debt_assessment ? <DebtPanel debt={data.debt_assessment} /> : null}
 
           {data.loan_readiness ? (
             <section className="surface loan-panel">
@@ -475,6 +485,14 @@ export default function RiskDashboardPage({ businessId }: RiskDashboardPageProps
                         {scenario.payment_coverage_ratio !== null && scenario.payment_coverage_ratio !== undefined
                           ? ` · payment coverage: ${money(scenario.payment_coverage_ratio)}x`
                           : ""}
+                      </p>
+                    ) : null}
+                    {scenario.available && scenario.debt_after_loan ? (
+                      <p>
+                        <strong>{scenario.debt_after_loan.verdict}.</strong>{" "}
+                        After this loan: debt-to-equity {scenario.debt_after_loan.after.debt_to_equity ?? "—"}× ({zoneWord(scenario.debt_after_loan.zones.debt_to_equity)}),
+                        {" "}debt-to-asset {scenario.debt_after_loan.after.debt_to_asset ?? "—"}% ({zoneWord(scenario.debt_after_loan.zones.debt_to_asset)}),
+                        {" "}debt service coverage {scenario.debt_after_loan.after.debt_service_coverage ?? "—"}× ({zoneWord(scenario.debt_after_loan.zones.debt_service_coverage)}).
                       </p>
                     ) : null}
                     <small>{scenario.message}</small>
