@@ -2,11 +2,11 @@ from calendar import monthrange
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 
-from app.models.account_balance import AccountName
-from app.models.journal_entry import JournalEntry, JournalLine
-from app.models.loan import LoanRecord
-from app.models.opening_position import OpeningPosition
-from app.models.transaction import Transaction
+from app.tables.account_balance import AccountName
+from app.tables.journal_entry import JournalEntry, JournalLine
+from app.tables.loan import LoanRecord
+from app.tables.opening_position import OpeningPosition
+from app.tables.transaction import Transaction
 from app.services import loan_schedule
 from app.services.journal import DEBIT_NORMAL_ACCOUNTS
 

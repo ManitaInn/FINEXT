@@ -8,7 +8,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy.orm import Session
 
-from app.models.inventory_item import InventoryItem
+from app.tables.inventory_item import InventoryItem
 
 CENT = Decimal("0.01")
 

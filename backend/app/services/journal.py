@@ -5,17 +5,17 @@ from decimal import Decimal
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
-from app.models.account_balance import (
+from app.tables.account_balance import (
     ACCOUNT_CODES,
     ASSET_ACCOUNTS,
     EXPENSE_ACCOUNTS,
     AccountName,
 )
-from app.models.journal_entry import JournalEntry, JournalLine
-from app.models.fixed_asset import FixedAsset
-from app.models.loan import LoanRecord
-from app.models.opening_position import OpeningPosition
-from app.models.transaction import Transaction, TransactionType
+from app.tables.journal_entry import JournalEntry, JournalLine
+from app.tables.fixed_asset import FixedAsset
+from app.tables.loan import LoanRecord
+from app.tables.opening_position import OpeningPosition
+from app.tables.transaction import Transaction, TransactionType
 
 ZERO = Decimal("0")
 DEBIT_NORMAL_ACCOUNTS = (
@@ -138,11 +138,12 @@ def backfill_journal_entries(db: Session) -> None:
             .first()
         )
         if opening_loans is None:
-            for account, amount, lender, lender_type in (
-                (AccountName.LOANS, position.outstanding_loans, "Opening loan balance", None),
-                (AccountName.SHORT_TERM_BANK_LOANS, position.short_term_bank_loans, "Opening bank loan", "bank_mfi"),
-                (AccountName.SHORT_TERM_BORROWINGS, position.short_term_borrowings, "Opening short-term borrowing", "family_informal"),
-                (AccountName.LONG_TERM_LOANS, position.long_term_loans, "Opening long-term loan", None),
+            for account, amount, lender, lender_type, term_months in (
+                (AccountName.LOANS, position.outstanding_loans, "Opening loan balance", None, None),
+                (AccountName.SHORT_TERM_BANK_LOANS, position.short_term_bank_loans, "Opening bank loan", "bank_mfi", None),
+                (AccountName.SHORT_TERM_BORROWINGS, position.short_term_borrowings, "Opening short-term borrowing", "family_informal", None),
+                (AccountName.LONG_TERM_LOANS, position.long_term_loans, "Opening long-term loan", None,
+                 position.long_term_loans_term_months),
             ):
                 if amount:
                     db.add(
@@ -150,6 +151,7 @@ def backfill_journal_entries(db: Session) -> None:
                             business_id=position.business_id,
                             lender=lender,
                             lender_type=lender_type,
+                            term_months=term_months,
                             account_name=account.value,
                             principal=amount,
                             outstanding_balance=amount,

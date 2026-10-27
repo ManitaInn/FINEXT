@@ -5,7 +5,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.models.transaction import PARTIAL_PAYMENT_TYPES, STOCK_TYPES, PaymentMethod, TransactionType
+from app.tables.transaction import PARTIAL_PAYMENT_TYPES, STOCK_TYPES, PaymentMethod, TransactionType
 
 
 class TransactionCreate(BaseModel):

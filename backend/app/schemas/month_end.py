@@ -4,7 +4,7 @@ from typing import Optional
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from app.models.account_balance import AccountName
+from app.tables.account_balance import AccountName
 
 
 class MonthEndExpenseAdjustment(BaseModel):

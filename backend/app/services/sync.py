@@ -36,10 +36,10 @@ from app.database import (
     primary_engine,
     replay_user_id,
 )
-from app.models.auth import AuthSession, User
-from app.models.business import Business
-from app.models.loan import LoanRecord
-from app.models.transaction import Transaction
+from app.tables.auth import AuthSession, User
+from app.tables.business import Business
+from app.tables.loan import LoanRecord
+from app.tables.transaction import Transaction
 from app.security import hash_session_token
 
 log = logging.getLogger("finext.sync")
@@ -87,6 +87,7 @@ REFERENCE_FIELDS = {
     "loan_id": "loans",
 }
 TRANSACTION_IN_PATH = re.compile(r"/transactions/(\d+)")
+LOAN_IN_PATH = re.compile(r"/loans/(\d+)")
 CREATED_HEADER = "X-Finext-Created"
 WORKER_INTERVAL_SECONDS = 10
 
@@ -199,6 +200,7 @@ def _rewrite(op, maps: dict, offline_ids: dict) -> tuple[str, bytes]:
     path = TRANSACTION_IN_PATH.sub(
         lambda m: f"/transactions/{_map_id('transactions', int(m.group(1)), maps, offline_ids)}", op.path
     )
+    path = LOAN_IN_PATH.sub(lambda m: f"/loans/{_map_id('loans', int(m.group(1)), maps, offline_ids)}", path)
     body = op.body or b""
     if body and (op.content_type or "").startswith("application/json"):
         payload = json.loads(body)

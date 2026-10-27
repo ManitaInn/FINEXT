@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.dependencies import require_completed_setup
-from app.models.business import Business
+from app.tables.business import Business
 from app.services.risk_analysis import (
     build_loan_readiness_profile,
     build_loan_scenario,

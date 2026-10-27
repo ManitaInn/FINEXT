@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from starlette.concurrency import run_in_threadpool
 
 from app.dependencies import get_current_user
-from app.models.auth import User
+from app.tables.auth import User
 from app.services import sync
 
 router = APIRouter(prefix="/sync", tags=["sync"])

@@ -41,24 +41,13 @@ function statementPeriods(periodType: PeriodType, selectedDate: string) {
   const selected = asUtcDate(selectedDate);
   const year = selected.getUTCFullYear();
   const month = selected.getUTCMonth();
-  let start: Date;
-  let end: Date;
-
-  if (periodType === "month") {
-    start = new Date(Date.UTC(year, month, 1));
-    end = new Date(Date.UTC(year, month + 1, 0));
-  } else if (periodType === "quarter") {
-    const quarterStartMonth = Math.floor(month / 3) * 3;
-    start = new Date(Date.UTC(year, quarterStartMonth, 1));
-    end = new Date(Date.UTC(year, quarterStartMonth + 3, 0));
-  } else {
-    start = new Date(Date.UTC(year, 0, 1));
-    end = new Date(Date.UTC(year, 11, 31));
-  }
-
-  const days = Math.round((end.getTime() - start.getTime()) / 86_400_000) + 1;
+  // The prior period is the previous whole calendar month, quarter or year, as on the statement template.
+  const firstMonth = periodType === "month" ? month : periodType === "quarter" ? Math.floor(month / 3) * 3 : 0;
+  const months = periodType === "month" ? 1 : periodType === "quarter" ? 3 : 12;
+  const start = new Date(Date.UTC(year, firstMonth, 1));
+  const end = new Date(Date.UTC(year, firstMonth + months, 0));
+  const priorStart = new Date(Date.UTC(year, firstMonth - months, 1));
   const priorEnd = subtractDays(start, 1);
-  const priorStart = subtractDays(priorEnd, days - 1);
   return {
     start_date: dateString(start),
     end_date: dateString(end),
@@ -529,7 +518,7 @@ export default function StatementsPage({ businessId }: StatementsPageProps) {
       </section>
 
       {periods ? (
-        <p className="forecast-period">
+        <p className="statement-period">
           Current period: <strong>{periods.start_date} – {periods.end_date}</strong>
           {" · "}Prior period: <strong>{periods.prior_start_date} – {periods.prior_end_date}</strong>
         </p>

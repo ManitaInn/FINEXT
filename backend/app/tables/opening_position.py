@@ -1,5 +1,5 @@
 import uuid
-from sqlalchemy import Column, Numeric, ForeignKey, DateTime, String, Date
+from sqlalchemy import Column, Numeric, ForeignKey, DateTime, String, Date, Integer
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.sql import func
 
@@ -30,6 +30,8 @@ class OpeningPosition(Base):
     short_term_bank_loans = Column(Numeric(14, 2), nullable=True)
     short_term_borrowings = Column(Numeric(14, 2), nullable=True)
     long_term_loans = Column(Numeric(14, 2), nullable=True)
+    # Months left to repay the long-term loans, counted from the opening date.
+    long_term_loans_term_months = Column(Integer, nullable=True)
     lease_obligations = Column(Numeric(14, 2), nullable=True)
     accounts_payable = Column(Numeric(14, 2), nullable=True)
     customer_deposits = Column(Numeric(14, 2), nullable=True)

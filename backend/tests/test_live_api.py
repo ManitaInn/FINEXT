@@ -11,17 +11,17 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.database import get_db
-from app.models.account_balance import AccountBalance
-from app.models.auth import AuthSession, BusinessMembership, User
-from app.models.business import Business
-from app.models.inventory_item import InventoryItem
-from app.models.journal_entry import JournalEntry, JournalLine
-from app.models.loan import LoanRecord
-from app.models.opening_position import OpeningPosition
+from app.tables.account_balance import AccountBalance
+from app.tables.auth import AuthSession, BusinessMembership, User
+from app.tables.business import Business
+from app.tables.inventory_item import InventoryItem
+from app.tables.journal_entry import JournalEntry, JournalLine
+from app.tables.loan import LoanRecord
+from app.tables.opening_position import OpeningPosition
 from sqlalchemy import inspect, text
 
-from app.models.party_balance import PartyBalance
-from app.models.transaction import Transaction
+from app.tables.party_balance import PartyBalance
+from app.tables.transaction import Transaction
 
 pytestmark = pytest.mark.live
 

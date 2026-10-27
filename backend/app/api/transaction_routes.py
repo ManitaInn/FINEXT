@@ -11,13 +11,13 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.dependencies import require_completed_setup
-from app.models.business import Business
-from app.models.account_balance import ASSET_ACCOUNTS, LIABILITY_ACCOUNTS, AccountName as A
-from app.models.journal_entry import JournalEntry
-from app.models.fixed_asset import FixedAsset
-from app.models.loan import LoanRecord
-from app.models.month_end_close import MonthEndClose
-from app.models.transaction import PaymentMethod, Transaction, TransactionType
+from app.tables.business import Business
+from app.tables.account_balance import ASSET_ACCOUNTS, LIABILITY_ACCOUNTS, AccountName as A
+from app.tables.journal_entry import JournalEntry
+from app.tables.fixed_asset import FixedAsset
+from app.tables.loan import LoanRecord
+from app.tables.month_end_close import MonthEndClose
+from app.tables.transaction import PaymentMethod, Transaction, TransactionType
 from app.schemas.transaction import TransactionCreate, TransactionOut
 from app.services import inventory
 from app.services.accounting import (
@@ -790,16 +790,50 @@ def list_loans(
         .order_by(LoanRecord.start_date.asc(), LoanRecord.id.asc())
         .all()
     )
-    return [
-        {
-            "id": loan.id,
-            "lender": loan.lender,
-            "lender_type": loan.lender_type,
-            "term_months": loan.term_months,
-            "account_name": loan.account_name,
-            "principal": loan.principal,
-            "outstanding_balance": loan.outstanding_balance,
-            "start_date": loan.start_date,
-        }
-        for loan in loans
-    ]
+    return [_loan_out(loan) for loan in loans]
+
+
+def _loan_out(loan: LoanRecord) -> dict:
+    return {
+        "id": loan.id,
+        "lender": loan.lender,
+        "lender_type": loan.lender_type,
+        "term_months": loan.term_months,
+        "account_name": loan.account_name,
+        "principal": loan.principal,
+        "outstanding_balance": loan.outstanding_balance,
+        "current_portion": loan.current_portion,
+        "start_date": loan.start_date,
+    }
+
+
+class LoanTermUpdate(BaseModel):
+    term_months: int = Field(ge=1, le=600)
+
+
+@router.patch("/{business_id}/loans/{loan_id}")
+def set_loan_term(
+    business_id: UUID,
+    loan_id: int,
+    payload: LoanTermUpdate,
+    db: Session = Depends(get_db),
+    _business: Business = Depends(require_completed_setup),
+):
+    """Record the repayment term of a loan entered without one (e.g. an opening balance).
+
+    The term counts from the loan's start date. A loan that already has a term keeps it,
+    because month-end reclassifications were based on that schedule.
+    """
+    loan = (
+        db.query(LoanRecord)
+        .filter(LoanRecord.business_id == business_id, LoanRecord.id == loan_id)
+        .first()
+    )
+    if loan is None:
+        raise HTTPException(status_code=404, detail="Loan record was not found for this business.")
+    if loan.term_months is not None:
+        raise HTTPException(status_code=409, detail="This loan already has a repayment term.")
+    loan.term_months = payload.term_months
+    db.commit()
+    db.refresh(loan)
+    return _loan_out(loan)

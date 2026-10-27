@@ -12,11 +12,11 @@ treated as due on its transaction date and "days past terms" is its age.
 from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
-from app.models.account_balance import AccountName as A
-from app.models.journal_entry import JournalEntry, JournalLine
-from app.models.opening_position import OpeningPosition
-from app.models.party_balance import PartyBalance
-from app.models.transaction import Transaction
+from app.tables.account_balance import AccountName as A
+from app.tables.journal_entry import JournalEntry, JournalLine
+from app.tables.opening_position import OpeningPosition
+from app.tables.party_balance import PartyBalance
+from app.tables.transaction import Transaction
 from app.services.journal import DEBIT_NORMAL_ACCOUNTS
 from app.services.party_ledger import party_key
 

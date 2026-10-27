@@ -13,6 +13,14 @@ def _no_trigger_signals(monkeypatch):
         "app.services.risk_analysis.build_trigger_signals",
         lambda db, business_id, ratio_framework=None: [],
     )
+    monkeypatch.setattr(
+        "app.services.risk_analysis.build_debt_assessment",
+        lambda db, business_id: {"over_indebtedness": {"status": "no_debt", "reasons": []}},
+    )
+    monkeypatch.setattr(
+        "app.services.risk_analysis.project_new_loan",
+        lambda assessment, amount, payment: {"verdict": "stubbed"},
+    )
 
 
 def test_risk_analysis_flags_multiple_risk_signals(monkeypatch):

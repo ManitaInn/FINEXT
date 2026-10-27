@@ -19,7 +19,7 @@ from typing import Any, Iterable
 
 from sqlalchemy.orm import Session
 
-from app.models.account_balance import AccountName
+from app.tables.account_balance import AccountName
 from app.services.accounting import ensure_balances
 from app.services.financial_statements import _list_transactions, build_balance_sheet
 

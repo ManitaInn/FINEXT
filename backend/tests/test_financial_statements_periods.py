@@ -7,8 +7,8 @@ from sqlalchemy.orm import sessionmaker
 from app.api.business_routes import update_business_financial_settings
 from app.api.financial_statements_routes import get_financial_statements
 from app.database import Base
-from app.models.account_balance import AccountName
-from app.models.business import Business
+from app.tables.account_balance import AccountName
+from app.tables.business import Business
 from app.schemas.business import BusinessFinancialSettingsUpdate
 from app.services.financial_statements import build_template_statements
 from app.services.journal import record_journal_entry

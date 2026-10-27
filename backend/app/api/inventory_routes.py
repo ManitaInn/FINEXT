@@ -7,9 +7,9 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.dependencies import require_completed_setup
-from app.models.account_balance import AccountName
-from app.models.business import Business
-from app.models.transaction import Transaction, TransactionType
+from app.tables.account_balance import AccountName
+from app.tables.business import Business
+from app.tables.transaction import Transaction, TransactionType
 from app.schemas.inventory import InventoryItemCreate, InventoryItemOut
 from app.schemas.inventory import InventoryReconciliationCreate
 from app.services import inventory

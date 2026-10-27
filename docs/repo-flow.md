@@ -20,103 +20,146 @@ flowchart TD
     L --> D
 ```
 
-## Current repo structure
+## Folders and files
 
-```text
-FINEXT/
-├── README.md
-├── run-dev.ps1
-├── backend/
-│   ├── app/
-│   │   ├── api/
-│   │   │   ├── auth_routes.py
-│   │   │   ├── business_routes.py
-│   │   │   ├── financial_statements_routes.py
-│   │   │   ├── import_routes.py
-│   │   │   ├── inventory_routes.py
-│   │   │   ├── policy_routes.py
-│   │   │   ├── risk_analysis_routes.py
-│   │   │   └── transaction_routes.py
-│   │   ├── models/
-│   │   │   ├── account_balance.py
-│   │   │   ├── auth.py
-│   │   │   ├── business.py
-│   │   │   ├── inventory_item.py
-│   │   │   ├── opening_position.py
-│   │   │   ├── party_balance.py
-│   │   │   └── transaction.py
-│   │   ├── schemas/
-│   │   │   ├── auth.py
-│   │   │   ├── business.py
-│   │   │   ├── inventory.py
-│   │   │   └── transaction.py
-│   │   ├── services/
-│   │   │   ├── accounting.py
-│   │   │   ├── ai_triggers.py
-│   │   │   ├── financial_ratios.py
-│   │   │   ├── financial_statements.py
-│   │   │   ├── inventory.py
-│   │   │   ├── loan_schedule.py
-│   │   │   ├── monthly_history.py
-│   │   │   ├── party_ledger.py
-│   │   │   ├── risk_analysis.py
-│   │   │   ├── spreadsheet_import.py
-│   │   │   └── validation.py
-│   │   ├── config.py
-│   │   ├── database.py
-│   │   ├── dependencies.py
-│   │   ├── main.py
-│   │   └── security.py
-│   ├── tests/
-│   │   ├── test_accounting.py
-│   │   ├── test_auth.py
-│   │   ├── test_live_api.py
-│   │   ├── test_risk_analysis.py
-│   │   └── test_spreadsheet_import.py
-│   ├── .env
-│   ├── .env.example
-│   ├── README.md
-│   ├── requirements.txt
-│   └── pytest.ini
-├── frontend/
-│   ├── src/
-│   │   ├── components/
-│   │   ├── lib/
-│   │   ├── pages/
-│   │   ├── App.tsx
-│   │   ├── main.tsx
-│   │   └── styles.css
-│   ├── package.json
-│   ├── vite.config.ts
-│   └── index.html
-├── docs/
-│   ├── api-contract.md
-│   ├── platform-policy.md
-│   └── repo-flow.md
-└── .gitignore
-```
+Each table lists the files in one folder and what they are for. Paths are from the repository root.
 
-## Where the main logic sits
+### Repository root
 
-```text
-Frontend UI
-  └── frontend/src/pages/*.tsx
+| File | What it is for |
+|---|---|
+| `README.md` | Project overview and how to run it |
+| `run-dev.ps1` | Starts the backend and frontend together on Windows |
+| `.gitignore`, `.gitattributes` | What git ignores, and which files are binary |
 
-API layer
-  └── backend/app/api/*.py
+### `backend/` — the API (FastAPI)
 
-Core app logic
-  └── backend/app/services/*.py
+| File | What it is for |
+|---|---|
+| `requirements.txt` | Python packages to install |
+| `.env.example` | Template for `backend/.env` (the Supabase `DATABASE_URL`); copy it, never commit the real `.env` |
+| `import_local_to_supabase.py` | One-time copy of older local-only records into Supabase |
+| `pytest.ini` | Test settings |
+| `README.md` | Backend details: accounting rules, sync, risk dashboard |
 
-Schema + database models
-  └── backend/app/models/*.py
-  └── backend/app/schemas/*.py
+### `backend/app/` — app setup
 
-Risk flow (rule-based)
-  └── backend/app/services/risk_analysis.py
-  └── backend/app/services/financial_ratios.py
-  └── backend/app/services/ai_triggers.py
-```
+| File | What it is for |
+|---|---|
+| `main.py` | Starts the app: registers routes, prepares the databases, starts sync |
+| `database.py` | Supabase (main) and local SQLite (fallback) connections, and table upgrades |
+| `config.py` | Reads settings such as `DATABASE_URL` from `.env` |
+| `dependencies.py` | Sign-in checks shared by the routes |
+| `security.py` | Password and session-token hashing |
+
+### `backend/app/api/` — the URLs the frontend calls
+
+| File | What it is for |
+|---|---|
+| `auth_routes.py` | Sign up, sign in, sign out |
+| `business_routes.py` | Business profile, documents, opening balances |
+| `transaction_routes.py` | Record, list, reverse and settle transactions; journal entries |
+| `month_end_routes.py` | Month-end preview and close (depreciation, accruals, stock count, loan reclassification) |
+| `inventory_routes.py` | Stock items and stock counts |
+| `import_routes.py` | Spreadsheet imports |
+| `financial_statements_routes.py` | Income statement, balance sheet, cash flow |
+| `risk_analysis_routes.py` | Risk dashboard, loan readiness, loan scenario |
+| `sync_routes.py` | Offline sync status, retry and discard |
+| `policy_routes.py` | Platform policy text |
+
+### `backend/app/tables/` — database tables (one file per table)
+
+| File | Table |
+|---|---|
+| `auth.py` | Users, sign-in sessions, who belongs to which business |
+| `business.py` | Businesses |
+| `business_document.py` | Uploaded business documents |
+| `opening_position.py` | Opening balances |
+| `transaction.py` | Every recorded transaction, and the list of transaction types |
+| `journal_entry.py` | Double-entry journal entries and their debit/credit lines |
+| `account_balance.py` | Current balance of each account, and the chart of accounts with codes |
+| `party_balance.py` | What each customer owes and each supplier is owed |
+| `inventory_item.py` | Stock on hand per item, at weighted-average cost |
+| `loan.py` | Loan records: lender, term, outstanding and current portion |
+| `fixed_asset.py` | Equipment and vehicles for depreciation |
+| `month_end_close.py` | Closed months |
+
+### `backend/app/schemas/` — the shape of data sent to and from the API
+
+| File | What it is for |
+|---|---|
+| `transaction.py` | Transaction input and its validation rules |
+| `business.py` | Business and opening-balance input and output |
+| `auth.py` | Sign-up and sign-in input and output |
+| `inventory.py` | Stock item input and output |
+| `month_end.py` | Month-end close input |
+
+### `backend/app/services/` — the business logic
+
+| File | What it is for |
+|---|---|
+| `accounting.py` | The posting rules: which accounts each transaction changes |
+| `journal.py` | Writes balanced journal entries; reversals |
+| `validation.py` | Checks a transaction before it is posted (enough cash, stock, balances) |
+| `inventory.py` | Weighted-average stock costing |
+| `party_ledger.py` | Customer and supplier balances |
+| `loan_schedule.py` | Loan repayment schedule and the part due within 12 months |
+| `financial_statements.py` | Builds the three financial statements |
+| `financial_ratios.py` | The 12 ratios and their green/yellow/red status |
+| `ai_triggers.py` | Early-warning alerts (overdue bills, cash runway, sales spike…); rule-based |
+| `debt_capacity.py` | Over-indebtedness tests and how much more the business can borrow |
+| `monthly_history.py` | Month-by-month figures used by the trend checks |
+| `risk_analysis.py` | Combines everything into the risk dashboard and loan readiness |
+| `spreadsheet_import.py` | Reads imported spreadsheets |
+| `sync.py` | Offline queue, replay to Supabase, and the local mirror |
+
+### `backend/tests/` — automated tests
+
+One file per area, named after what it tests (for example `test_accounting.py`, `test_sync.py`, `test_debt_capacity.py`). `test_live_api.py` uses the real database and only runs with `pytest -m live`.
+
+### `frontend/src/` — the web app (React)
+
+| File | What it is for |
+|---|---|
+| `App.tsx` | Page layout, sidebar and navigation |
+| `main.tsx` | Starts the app |
+| `styles.css` | All styling |
+| `lib/api.ts` | Every call to the backend, and the data types |
+| `lib/errors.ts` | Turns errors into readable messages |
+
+### `frontend/src/pages/` — one file per screen
+
+| File | Screen |
+|---|---|
+| `WelcomePage.tsx` | Landing page |
+| `AuthPage.tsx` | Sign up and sign in |
+| `OpeningPositionPage.tsx` | Opening balances setup |
+| `BalancesPage.tsx` | Overview |
+| `BookkeepingPage.tsx` | Add entries and see the month's transactions |
+| `StatementsPage.tsx` | Financial statements |
+| `MonthEndPage.tsx` | Month-end close |
+| `RiskDashboardPage.tsx` | Risk dashboard |
+| `BusinessProfilePage.tsx` | Business profile and documents |
+| `GlossaryPage.tsx` | Glossary of terms |
+| `PlatformPolicyPage.tsx` | Platform policy |
+| `index.ts` | Exports the pages |
+
+### `frontend/src/components/` — pieces shared between screens
+
+| File | What it is for |
+|---|---|
+| `DebtPanel.tsx` | Borrowing and debt panel on the risk dashboard |
+| `SyncBanner.tsx` | Offline / syncing banner |
+| `ImportWizard.tsx`, `ImportSuccess.tsx` | Spreadsheet import steps |
+| `Notice.tsx`, `LoadingState.tsx`, `PageHeading.tsx` | Messages, loading spinner, page titles |
+
+### `docs/`
+
+| File | What it is for |
+|---|---|
+| `api-contract.md` | What each API endpoint accepts and returns |
+| `platform-policy.md` | Platform policy |
+| `repo-flow.md` | This file |
 
 ## Current architecture notes
 

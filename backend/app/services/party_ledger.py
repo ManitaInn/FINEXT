@@ -2,7 +2,7 @@ from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
-from app.models.party_balance import PartyBalance
+from app.tables.party_balance import PartyBalance
 
 
 def normalize_party_name(name: str) -> str:

@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.dependencies import require_completed_setup
-from app.models.business import Business
+from app.tables.business import Business
 from app.services.financial_statements import (
     build_template_statements,
     build_balance_sheet,
@@ -16,6 +16,13 @@ from app.services.financial_statements import (
 )
 
 router = APIRouter(prefix="/business", tags=["financial-statements"])
+
+
+def _whole_months(start: date, end: date) -> int | None:
+    """Number of calendar months from the 1st of a month to a month end, else None."""
+    if start.day != 1 or (end + timedelta(days=1)).day != 1:
+        return None
+    return (end.year - start.year) * 12 + end.month - start.month + 1
 
 
 @router.get("/{business_id}/financial-statements")
@@ -42,10 +49,15 @@ def get_financial_statements(
                 status_code=422,
                 detail="Prior period must end the day before the current period starts.",
             )
-        if end_date - start_date != prior_end_date - prior_start_date:
+        same_months = _whole_months(start_date, end_date)
+        if not (
+            end_date - start_date == prior_end_date - prior_start_date
+            or (same_months is not None and same_months == _whole_months(prior_start_date, prior_end_date))
+        ):
             raise HTTPException(
                 status_code=422,
-                detail="Current and prior periods must have the same number of days.",
+                detail="Current and prior periods must be the same length: the same number of days, "
+                "or the same number of whole calendar months.",
             )
         return {
             "business": {

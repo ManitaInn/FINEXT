@@ -6,9 +6,9 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from app.database import get_db, replay_user_id
-from app.models.auth import AuthSession, BusinessMembership, User
-from app.models.business import Business
-from app.models.opening_position import OpeningPosition
+from app.tables.auth import AuthSession, BusinessMembership, User
+from app.tables.business import Business
+from app.tables.opening_position import OpeningPosition
 from app.security import hash_session_token
 
 

@@ -8,13 +8,13 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.dependencies import get_current_user, require_business_access
-from app.models.auth import BusinessMembership, User
-from app.models.business import Business
-from app.models.business_document import BusinessDocument, BusinessDocumentType
-from app.models.account_balance import AccountName
-from app.models.opening_position import OpeningPosition
-from app.models.party_balance import PartyBalance
-from app.models.loan import LoanRecord
+from app.tables.auth import BusinessMembership, User
+from app.tables.business import Business
+from app.tables.business_document import BusinessDocument, BusinessDocumentType
+from app.tables.account_balance import AccountName
+from app.tables.opening_position import OpeningPosition
+from app.tables.party_balance import PartyBalance
+from app.tables.loan import LoanRecord
 from app.services import inventory
 from app.services.accounting import ensure_balances
 from app.services.journal import record_journal_entry
@@ -337,11 +337,12 @@ def save_opening_position(
         **position_values,
     )
     db.add(position)
-    for account, amount, lender, lender_type in (
-        (AccountName.LOANS, position.outstanding_loans, "Opening loan balance", None),
-        (AccountName.SHORT_TERM_BANK_LOANS, position.short_term_bank_loans, "Opening bank loan", "bank_mfi"),
-        (AccountName.SHORT_TERM_BORROWINGS, position.short_term_borrowings, "Opening short-term borrowing", "family_informal"),
-        (AccountName.LONG_TERM_LOANS, position.long_term_loans, "Opening long-term loan", None),
+    for account, amount, lender, lender_type, term_months in (
+        (AccountName.LOANS, position.outstanding_loans, "Opening loan balance", None, None),
+        (AccountName.SHORT_TERM_BANK_LOANS, position.short_term_bank_loans, "Opening bank loan", "bank_mfi", None),
+        (AccountName.SHORT_TERM_BORROWINGS, position.short_term_borrowings, "Opening short-term borrowing", "family_informal", None),
+        (AccountName.LONG_TERM_LOANS, position.long_term_loans, "Opening long-term loan", None,
+         position.long_term_loans_term_months),
     ):
         if amount:
             db.add(
@@ -349,6 +350,7 @@ def save_opening_position(
                     business_id=business_id,
                     lender=lender,
                     lender_type=lender_type,
+                    term_months=term_months,
                     account_name=account.value,
                     principal=amount,
                     outstanding_balance=amount,

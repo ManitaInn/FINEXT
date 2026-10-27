@@ -27,6 +27,8 @@ const OPENING_FIELDS = [
   ["receivable_amount", "Customer amount due"],
   ["fixed_assets", "Fixed assets"],
   ["outstanding_loans", "Outstanding loans"],
+  ["long_term_loans", "Long-term loans"],
+  ["long_term_loans_term_months", "Months left on long-term loans"],
   ["accounts_payable", "Accounts payable total"],
   ["supplier_name", "Supplier name"],
   ["payable_amount", "Supplier amount due"],

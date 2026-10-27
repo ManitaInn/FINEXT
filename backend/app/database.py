@@ -144,6 +144,7 @@ def migrate_opening_position_metadata(target=None):
         "short_term_bank_loans": "NUMERIC(14, 2)",
         "short_term_borrowings": "NUMERIC(14, 2)",
         "long_term_loans": "NUMERIC(14, 2)",
+        "long_term_loans_term_months": "INTEGER",
         "lease_obligations": "NUMERIC(14, 2)",
         "customer_deposits": "NUMERIC(14, 2)",
         "accrued_expenses": "NUMERIC(14, 2)",

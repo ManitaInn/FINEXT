@@ -5,11 +5,11 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.database import Base
-from app.models.account_balance import AccountName
-from app.models.business import Business
-from app.models.journal_entry import JournalEntry
-from app.models.opening_position import OpeningPosition
-from app.models.transaction import Transaction
+from app.tables.account_balance import AccountName
+from app.tables.business import Business
+from app.tables.journal_entry import JournalEntry
+from app.tables.opening_position import OpeningPosition
+from app.tables.transaction import Transaction
 from app.services.financial_ratios import build_ratio_framework
 from app.services.journal import record_journal_entry
 

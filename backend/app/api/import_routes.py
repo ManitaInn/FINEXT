@@ -9,12 +9,12 @@ from sqlalchemy.orm import Session
 from app.api.business_routes import save_opening_position
 from app.database import get_db
 from app.dependencies import require_business_access, require_completed_setup
-from app.models.business import Business
-from app.models.account_balance import AccountName as A
-from app.models.fixed_asset import FixedAsset
-from app.models.loan import LoanRecord
-from app.models.month_end_close import MonthEndClose
-from app.models.transaction import Transaction
+from app.tables.business import Business
+from app.tables.account_balance import AccountName as A
+from app.tables.fixed_asset import FixedAsset
+from app.tables.loan import LoanRecord
+from app.tables.month_end_close import MonthEndClose
+from app.tables.transaction import Transaction
 from app.schemas.business import OpeningPositionCreate
 from app.schemas.transaction import TransactionCreate
 from app.services import inventory
