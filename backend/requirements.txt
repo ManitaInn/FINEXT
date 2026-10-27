@@ -9,4 +9,3 @@ email-validator
 pwdlib[argon2]
 openpyxl
 python-multipart
-xgboost

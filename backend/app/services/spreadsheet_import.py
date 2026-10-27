@@ -19,14 +19,27 @@ OPENING_ALIASES = {
     "bank_balance": ("bank", "bank balance", "cash at bank"),
     "mobile_wallet_balance": ("mobile wallet", "mobile wallet balance", "e-wallet"),
     "inventory": ("inventory", "stock", "inventory value", "stock value"),
+    "prepaid_expenses": ("prepaid expenses", "prepayments"),
     "accounts_receivable": ("accounts receivable", "receivables", "ar", "customer balances"),
     "fixed_assets": ("fixed assets", "equipment", "property and equipment"),
+    "accumulated_depreciation": ("accumulated depreciation",),
+    "other_long_term_assets": ("other long-term assets",),
     "outstanding_loans": ("loans", "loan balance", "outstanding loans", "loan payable"),
+    "short_term_bank_loans": ("short-term bank loans", "short term bank loans"),
+    "short_term_borrowings": ("short-term borrowings", "short term borrowings"),
+    "long_term_loans": ("long-term loans", "long term loans"),
+    "lease_obligations": ("lease obligations",),
     "accounts_payable": ("accounts payable", "payables", "ap", "supplier balances"),
+    "customer_deposits": ("customer deposits", "customer advances"),
+    "accrued_expenses": ("accrued expenses",),
+    "taxes_payable": ("taxes payable",),
+    "retained_earnings": ("retained earnings", "accumulated earnings"),
     "owners_equity": ("owners equity", "owner equity", "capital", "owners capital"),
     "as_of_date": ("as of date", "opening date", "date"),
     "customer_name": ("customer", "customer name", "debtor", "client"),
     "receivable_amount": ("receivable amount", "amount due from customer", "customer amount"),
+    "deposit_customer_name": ("deposit customer", "customer with deposit"),
+    "deposit_amount": ("deposit amount", "customer deposit amount"),
     "supplier_name": ("supplier", "supplier name", "creditor", "vendor"),
     "payable_amount": ("payable amount", "amount due to supplier", "supplier amount"),
     "item_name": ("item", "item name", "product", "product name"),
@@ -45,6 +58,14 @@ TRANSACTION_ALIASES = {
     "quantity": ("quantity", "qty", "units"),
     "party_name": ("party", "party name", "customer or supplier", "customer", "supplier"),
     "description": ("description", "note", "details", "memo"),
+    "cost": ("cost of goods sold", "cost"),
+    "asset_name": ("asset name", "equipment name"),
+    "useful_life_years": ("useful life", "useful life years"),
+    "lender": ("lender", "lender name"),
+    "lender_type": ("lender type",),
+    "term_months": ("loan term", "term months"),
+    "interest_amount": ("interest", "interest part", "interest amount"),
+    "loan_id": ("loan id", "loan record id"),
 }
 
 OPENING_NUMERIC_FIELDS = {
@@ -52,10 +73,21 @@ OPENING_NUMERIC_FIELDS = {
     "bank_balance",
     "mobile_wallet_balance",
     "inventory",
+    "prepaid_expenses",
     "accounts_receivable",
     "fixed_assets",
+    "accumulated_depreciation",
+    "other_long_term_assets",
     "outstanding_loans",
+    "short_term_bank_loans",
+    "short_term_borrowings",
+    "long_term_loans",
+    "lease_obligations",
     "accounts_payable",
+    "customer_deposits",
+    "accrued_expenses",
+    "taxes_payable",
+    "retained_earnings",
     "owners_equity",
 }
 OPENING_ALLOWED_FIELDS = set(OPENING_ALIASES)
@@ -223,17 +255,22 @@ def opening_payload(
         summary_values[field] = parsed[0]
 
     customers = _party_allocations(rows, mapping, "customer_name", "receivable_amount")
+    deposits = _party_allocations(rows, mapping, "deposit_customer_name", "deposit_amount")
     suppliers = _party_allocations(rows, mapping, "supplier_name", "payable_amount")
     inventory_items = _opening_inventory_items(rows, mapping)
     if "accounts_receivable" not in summary_values and customers:
         summary_values["accounts_receivable"] = sum(
             (item["amount"] for item in customers), Decimal("0")
         )
+    if "customer_deposits" not in summary_values and deposits:
+        summary_values["customer_deposits"] = sum(
+            (item["amount"] for item in deposits), Decimal("0")
+        )
     if "accounts_payable" not in summary_values and suppliers:
         summary_values["accounts_payable"] = sum(
             (item["amount"] for item in suppliers), Decimal("0")
         )
-    if not OPENING_NUMERIC_FIELDS.intersection(summary_values) and not customers and not suppliers and not inventory_items:
+    if not OPENING_NUMERIC_FIELDS.intersection(summary_values) and not customers and not deposits and not suppliers and not inventory_items:
         raise SpreadsheetImportError("Map at least one opening balance column before importing")
     if "inventory" not in summary_values and inventory_items:
         summary_values["inventory"] = sum(
@@ -245,6 +282,7 @@ def opening_payload(
             entry_method="import",
             **summary_values,
             customer_receivables=customers,
+            customer_deposit_balances=deposits,
             supplier_payables=suppliers,
             opening_inventory_items=inventory_items,
         )
@@ -324,11 +362,23 @@ def transaction_payload(
     for field in ("transaction_date",):
         if field in values and _cell_text(values[field]):
             values[field] = _parse_date(values[field], field, row_number, date_format)
-    for field in ("amount", "amount_paid", "quantity"):
+    for field in ("amount", "amount_paid", "quantity", "cost", "interest_amount"):
         if field in values:
             values[field] = None if not _cell_text(values[field]) else _decimal(
                 values[field], field, row_number
             )
+    for field in ("useful_life_years", "term_months", "loan_id"):
+        if field in values:
+            raw = _cell_text(values[field])
+            if raw:
+                try:
+                    values[field] = int(raw)
+                except ValueError as exc:
+                    raise SpreadsheetImportError(
+                        f"Row {row_number}: '{field}' is not a valid whole number"
+                    ) from exc
+            else:
+                values[field] = None
     for field in ("transaction_type", "payment_method", "to_account"):
         if field in values:
             raw = _header_key(values[field]).replace(" ", "_")
@@ -349,15 +399,24 @@ def transaction_payload(
                 "capital_contribution": "owner_contribution",
                 "owner_drawing": "owner_withdrawal",
                 "internal_transfer": "transfer",
+                "sales_revenue": "product_sale",
+                "customer_advance": "customer_deposit",
+                "other_money_in": "other_income",
+                "stock_and_materials": "stock_materials",
+                "equipment_or_vehicle": "equipment_purchase",
+                "owner_drawings": "owner_drawings",
+                "money_put_into_business": "owner_capital",
                 "mobile_money": "mobile_wallet",
                 "ewallet": "mobile_wallet",
                 "bank_transfer": "bank",
             }.get(raw, raw)
             if raw:
                 values[field] = raw
-    for field in ("item_name", "party_name", "description"):
+    for field in ("item_name", "party_name", "description", "asset_name", "lender", "lender_type"):
         if field in values:
             values[field] = _cell_text(values[field]) or None
+    if values.get("lender_type"):
+        values["lender_type"] = _header_key(values["lender_type"]).replace(" ", "_")
     try:
         return TransactionCreate.model_validate(values)
     except ValidationError as exc:

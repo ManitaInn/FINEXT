@@ -1,11 +1,11 @@
 from datetime import datetime, timezone
 from uuid import UUID
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
-from app.database import get_db
+from app.database import get_db, replay_user_id
 from app.models.auth import AuthSession, BusinessMembership, User
 from app.models.business import Business
 from app.models.opening_position import OpeningPosition
@@ -16,9 +16,14 @@ _bearer = HTTPBearer(auto_error=False)
 
 
 def get_current_session(
+    request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
     db: Session = Depends(get_db),
 ) -> AuthSession:
+    replay_user = replay_user_id(request)
+    if replay_user is not None:
+        # Sync worker replaying a request the user made while offline.
+        return AuthSession(token_hash="sync-replay", user_id=UUID(replay_user))
     if credentials is None:
         raise HTTPException(status_code=401, detail="Please sign in to continue.", headers={"WWW-Authenticate": "Bearer"})
 

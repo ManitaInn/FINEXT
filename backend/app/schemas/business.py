@@ -37,17 +37,27 @@ class BusinessCreate(BaseModel):
     owner_name: str
     contact: str
     business_type: str
+    business_sub_type: Optional[str] = None
     location: str
     registration_status: Literal["registered", "unregistered"] = "unregistered"
     registration_number: Optional[str] = None
     years_of_operation: int
     main_products_services: Optional[str] = None
+    currency: str = Field(default="USD", min_length=3, max_length=3, pattern="^[A-Z]{3}$")
+
+
+class BusinessFinancialSettingsUpdate(BaseModel):
+    currency: str = Field(min_length=3, max_length=3, pattern="^[A-Z]{3}$")
 
 
 class BusinessOut(BusinessCreate):
     id: uuid.UUID
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class BusinessWorkspaceOut(BusinessOut):
+    has_opening_position: bool
 
 
 class OpeningPositionCreate(BaseModel):
@@ -57,12 +67,24 @@ class OpeningPositionCreate(BaseModel):
     bank_balance: Optional[Decimal] = Field(default=None, ge=0, max_digits=14, decimal_places=2)
     mobile_wallet_balance: Optional[Decimal] = Field(default=None, ge=0, max_digits=14, decimal_places=2)
     inventory: Optional[Decimal] = Field(default=None, ge=0, max_digits=14, decimal_places=2)
+    prepaid_expenses: Optional[Decimal] = Field(default=None, ge=0, max_digits=14, decimal_places=2)
     accounts_receivable: Optional[Decimal] = Field(default=None, ge=0, max_digits=14, decimal_places=2)
     fixed_assets: Optional[Decimal] = Field(default=None, ge=0, max_digits=14, decimal_places=2)
+    accumulated_depreciation: Optional[Decimal] = Field(default=None, ge=0, max_digits=14, decimal_places=2)
+    other_long_term_assets: Optional[Decimal] = Field(default=None, ge=0, max_digits=14, decimal_places=2)
     outstanding_loans: Optional[Decimal] = Field(default=None, ge=0, max_digits=14, decimal_places=2)
+    short_term_bank_loans: Optional[Decimal] = Field(default=None, ge=0, max_digits=14, decimal_places=2)
+    short_term_borrowings: Optional[Decimal] = Field(default=None, ge=0, max_digits=14, decimal_places=2)
+    long_term_loans: Optional[Decimal] = Field(default=None, ge=0, max_digits=14, decimal_places=2)
+    lease_obligations: Optional[Decimal] = Field(default=None, ge=0, max_digits=14, decimal_places=2)
     accounts_payable: Optional[Decimal] = Field(default=None, ge=0, max_digits=14, decimal_places=2)
+    customer_deposits: Optional[Decimal] = Field(default=None, ge=0, max_digits=14, decimal_places=2)
+    accrued_expenses: Optional[Decimal] = Field(default=None, ge=0, max_digits=14, decimal_places=2)
+    taxes_payable: Optional[Decimal] = Field(default=None, ge=0, max_digits=14, decimal_places=2)
+    retained_earnings: Optional[Decimal] = Field(default=None, ge=0, max_digits=14, decimal_places=2)
     owners_equity: Optional[Decimal] = None
     customer_receivables: list[PartyOpeningBalance] = Field(default_factory=list)
+    customer_deposit_balances: list[PartyOpeningBalance] = Field(default_factory=list)
     supplier_payables: list[PartyOpeningBalance] = Field(default_factory=list)
     opening_inventory_items: list[OpeningInventoryItem] = Field(default_factory=list)
 
@@ -71,17 +93,38 @@ class OpeningPositionCreate(BaseModel):
         assets = sum(
             (self.cash or Decimal("0"), self.bank_balance or Decimal("0"),
              self.mobile_wallet_balance or Decimal("0"), self.inventory or Decimal("0"),
-             self.accounts_receivable or Decimal("0"), self.fixed_assets or Decimal("0")),
+             self.prepaid_expenses or Decimal("0"), self.accounts_receivable or Decimal("0"),
+             self.fixed_assets or Decimal("0"), self.other_long_term_assets or Decimal("0")),
             Decimal("0"),
         )
-        liabilities = (self.outstanding_loans or Decimal("0")) + (
-            self.accounts_payable or Decimal("0")
+        assets -= self.accumulated_depreciation or Decimal("0")
+        liabilities = sum(
+            (
+                self.outstanding_loans or Decimal("0"),
+                self.short_term_bank_loans or Decimal("0"),
+                self.short_term_borrowings or Decimal("0"),
+                self.long_term_loans or Decimal("0"),
+                self.lease_obligations or Decimal("0"),
+                self.accounts_payable or Decimal("0"),
+                self.customer_deposits or Decimal("0"),
+                self.accrued_expenses or Decimal("0"),
+                self.taxes_payable or Decimal("0"),
+            ),
+            Decimal("0"),
         )
-        if self.owners_equity is not None and assets != liabilities + self.owners_equity:
+        equity = (self.owners_equity or Decimal("0")) + (
+            self.retained_earnings or Decimal("0")
+        )
+        if self.owners_equity is not None and assets != liabilities + equity:
             raise ValueError("opening balances must satisfy assets = liabilities + owners_equity")
 
         self._validate_party_allocations(
             self.customer_receivables, self.accounts_receivable, "customer_receivables"
+        )
+        self._validate_party_allocations(
+            self.customer_deposit_balances,
+            self.customer_deposits,
+            "customer_deposit_balances",
         )
         self._validate_party_allocations(
             self.supplier_payables, self.accounts_payable, "supplier_payables"

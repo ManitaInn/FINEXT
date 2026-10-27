@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { FileText, Printer, RefreshCw } from "lucide-react";
+import { Download, FileText, RefreshCw, Save } from "lucide-react";
+import type { jsPDF } from "jspdf";
 
-import { api, type FinancialStatements, type UUID } from "../lib/api";
+import { api, type ComparativeCashFlowCategory, type ComparativeStatementValues, type UUID } from "../lib/api";
 import { describeError } from "../lib/errors";
 import LoadingState from "../components/LoadingState";
 import Notice from "../components/Notice";
@@ -13,38 +14,163 @@ interface StatementsPageProps {
 
 type StatementKey = "income" | "balance" | "cash";
 type ReportScope = StatementKey | "all";
+type PeriodType = "month" | "quarter" | "year";
+type StatementRow = [string, string];
 
-function money(value: string | number | undefined): string {
-  const numeric = Number(value ?? 0);
-  return numeric.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+function dateString(date: Date): string {
+  return date.toISOString().slice(0, 10);
 }
 
-function isZeroNumber(value: string | number | undefined): boolean {
-  return Number(value ?? 0) === 0;
+function todayDateString(): string {
+  const now = new Date();
+  return dateString(new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())));
+}
+
+function asUtcDate(value: string): Date {
+  return new Date(`${value}T00:00:00Z`);
+}
+
+function subtractDays(date: Date, days: number): Date {
+  const result = new Date(date);
+  result.setUTCDate(result.getUTCDate() - days);
+  return result;
+}
+
+function statementPeriods(periodType: PeriodType, selectedDate: string) {
+  if (!selectedDate) return null;
+  const selected = asUtcDate(selectedDate);
+  const year = selected.getUTCFullYear();
+  const month = selected.getUTCMonth();
+  let start: Date;
+  let end: Date;
+
+  if (periodType === "month") {
+    start = new Date(Date.UTC(year, month, 1));
+    end = new Date(Date.UTC(year, month + 1, 0));
+  } else if (periodType === "quarter") {
+    const quarterStartMonth = Math.floor(month / 3) * 3;
+    start = new Date(Date.UTC(year, quarterStartMonth, 1));
+    end = new Date(Date.UTC(year, quarterStartMonth + 3, 0));
+  } else {
+    start = new Date(Date.UTC(year, 0, 1));
+    end = new Date(Date.UTC(year, 11, 31));
+  }
+
+  const days = Math.round((end.getTime() - start.getTime()) / 86_400_000) + 1;
+  const priorEnd = subtractDays(start, 1);
+  const priorStart = subtractDays(priorEnd, days - 1);
+  return {
+    start_date: dateString(start),
+    end_date: dateString(end),
+    prior_start_date: dateString(priorStart),
+    prior_end_date: dateString(priorEnd),
+  };
+}
+
+function money(value: string | number | null | undefined, currency: string): string {
+  const numeric = Number(value ?? 0);
+  return `${currency} ${numeric.toLocaleString(undefined, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+function rows(values: ComparativeStatementValues, definitions: StatementRow[], currency: string) {
+  return definitions.map(([label, key]) => (
+    <div className="statement-row" key={key}>
+      <span>{label}</span>
+      <strong>{money(values[key], currency)}</strong>
+    </div>
+  ));
+}
+
+const incomeRows: StatementRow[] = [
+  ["Sales revenue", "sales_revenue"],
+  ["Sales returns", "sales_returns"],
+  ["Net revenue", "revenue"],
+  ["Cost of goods sold", "cost_of_goods_sold"],
+  ["Gross profit", "gross_profit"],
+  ["Wages", "wages_expense"],
+  ["Rent", "rent_expense"],
+  ["Utilities and communications", "utilities_expense"],
+  ["Marketing", "marketing_expense"],
+  ["Transport", "transport_expense"],
+  ["Depreciation", "depreciation_expense"],
+  ["Other operating expenses", "other_operating_expenses"],
+  ["Total operating expenses", "operating_expenses"],
+  ["Operating profit", "operating_profit"],
+  ["Other income", "other_income"],
+  ["Interest expense", "interest_expense"],
+  ["Profit before tax", "profit_before_tax"],
+  ["Income tax expense", "income_tax_expense"],
+  ["Net profit / loss", "net_income"],
+];
+
+const balanceRows: StatementRow[] = [
+  ["Cash and bank balances", "cash_and_bank_balances"],
+  ["Accounts receivable", "accounts_receivable"],
+  ["Inventory", "inventory"],
+  ["Prepaid and other current assets", "prepaid_and_other_current_assets"],
+  ["Total current assets", "total_current_assets"],
+  ["Property, equipment and vehicles (net)", "property_equipment_vehicles_net"],
+  ["Other long-term assets", "other_long_term_assets"],
+  ["Total non-current assets", "total_non_current_assets"],
+  ["Total assets", "assets_total"],
+  ["Accounts payable", "accounts_payable"],
+  ["Customer deposits", "customer_deposits"],
+  ["Accrued expenses and taxes payable", "accrued_expenses_and_taxes_payable"],
+  ["Short-term loans (bank / MFI)", "short_term_loans"],
+  ["Other short-term borrowings", "other_short_term_borrowings"],
+  ["Total current liabilities", "total_current_liabilities"],
+  ["Long-term loans", "long_term_loans"],
+  ["Lease obligations", "lease_obligations"],
+  ["Total non-current liabilities", "total_non_current_liabilities"],
+  ["Total liabilities", "liabilities_total"],
+  ["Owner's capital", "owners_capital"],
+  ["Retained earnings brought forward", "retained_earnings_brought_forward"],
+  ["Net profit for period", "net_profit_for_period"],
+  ["Less: owner's drawings", "owners_drawings"],
+  ["Total equity", "equity_total"],
+  ["Total liabilities and equity", "liabilities_and_equity_total"],
+  ["Balance check", "balance_check"],
+];
+
+function checkStatus(value: string | number | null | undefined): string {
+  return Number(value ?? 0) === 0 ? "Balanced" : "Needs review";
+}
+
+function lastTableEndY(pdf: jsPDF): number {
+  return (pdf as jsPDF & { lastAutoTable: { finalY: number } }).lastAutoTable.finalY;
 }
 
 export default function StatementsPage({ businessId }: StatementsPageProps) {
-  const [data, setData] = useState<FinancialStatements | null>(null);
-  const [hasTransactions, setHasTransactions] = useState(true);
+  const [periodType, setPeriodType] = useState<PeriodType>("year");
+  const [selectedDate, setSelectedDate] = useState(todayDateString);
+  const periods = useMemo(
+    () => statementPeriods(periodType, selectedDate),
+    [periodType, selectedDate],
+  );
+  const [data, setData] = useState<Awaited<ReturnType<typeof api.getFinancialStatements>> | null>(null);
+  const [currency, setCurrency] = useState("USD");
   const [loading, setLoading] = useState(true);
+  const [savingCurrency, setSavingCurrency] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<StatementKey>("income");
+  const [notice, setNotice] = useState<string | null>(null);
   const [reportScope, setReportScope] = useState<ReportScope>("income");
   const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
     let current = true;
+    if (!periods) return;
     setLoading(true);
     setError(null);
 
-    Promise.all([
-      api.getFinancialStatements(businessId),
-      api.listTransactions(businessId, { limit: 1 }),
-    ])
-      .then(([statementData, transactions]) => {
+    api.getFinancialStatements(businessId, periods)
+      .then((statementData) => {
         if (!current) return;
         setData(statementData);
-        setHasTransactions(transactions.length > 0);
+        setCurrency(statementData.business.currency);
       })
       .catch((cause: unknown) => {
         if (!current) return;
@@ -57,122 +183,290 @@ export default function StatementsPage({ businessId }: StatementsPageProps) {
     return () => {
       current = false;
     };
-  }, [businessId, refreshKey]);
+  }, [businessId, periods, refreshKey]);
 
-  const emptyState = useMemo(() => !hasTransactions || (data && (
-    isZeroNumber(data.income_statement.revenue) &&
-    isZeroNumber(data.income_statement.cost_of_goods_sold) &&
-    isZeroNumber(data.income_statement.operating_expenses) &&
-    isZeroNumber(data.income_statement.net_income) &&
-    isZeroNumber(data.balance_sheet.assets_total) &&
-    isZeroNumber(data.balance_sheet.liabilities_total) &&
-    isZeroNumber(data.balance_sheet.equity_total) &&
-    isZeroNumber(data.cash_flow_statement.net_cash_change)
-  )), [data, hasTransactions]);
+  const saveCurrency = async () => {
+    const normalized = currency.trim().toUpperCase();
+    if (!/^[A-Z]{3}$/.test(normalized)) {
+      setError("Enter a three-letter currency code, such as USD.");
+      return;
+    }
+    setSavingCurrency(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const business = await api.updateBusinessFinancialSettings(businessId, { currency: normalized });
+      setCurrency(business.currency);
+      setNotice("Business currency saved.");
+      setRefreshKey((value) => value + 1);
+    } catch (cause: unknown) {
+      setError(describeError(cause));
+    } finally {
+      setSavingCurrency(false);
+    }
+  };
+
+  const downloadPdf = async () => {
+    if (!data) return;
+    setExportingPdf(true);
+    setError(null);
+    try {
+      const [{ jsPDF: PDFDocument }, { default: autoTable }] = await Promise.all([
+        import("jspdf"),
+        import("jspdf-autotable"),
+      ]);
+      const pdf = new PDFDocument({ orientation: "portrait", unit: "mm", format: "a4" });
+      const statementTypes: StatementKey[] = reportScope === "all" ? ["income", "balance", "cash"] : [reportScope];
+      const pageWidth = pdf.internal.pageSize.getWidth();
+      const margin = 14;
+
+      statementTypes.forEach((statementType, index) => {
+        if (index > 0) pdf.addPage();
+        const title = statementType === "income"
+          ? "Income Statement"
+          : statementType === "balance"
+            ? "Balance Sheet"
+            : "Cash Flow Statement";
+        const currentLabel = `${data.periods.current_start} to ${data.periods.current_end}`;
+        const priorLabel = `${data.periods.prior_start} to ${data.periods.prior_end}`;
+
+        pdf.setTextColor(23, 43, 77);
+        pdf.setFont("helvetica", "bold");
+        pdf.setFontSize(15);
+        pdf.text(data.business.business_name, margin, 17, { maxWidth: pageWidth - margin * 2 });
+        pdf.setFontSize(12);
+        pdf.text(title, margin, 24);
+        pdf.setFont("helvetica", "normal");
+        pdf.setFontSize(9);
+        pdf.setTextColor(91, 105, 125);
+        const periodDescription = statementType === "cash"
+          ? `Period: ${currentLabel}  |  ${currency}`
+          : `${currentLabel}  |  Prior: ${priorLabel}  |  ${currency}`;
+        pdf.text(periodDescription, margin, 30);
+
+        const tableOptions = {
+          theme: "grid" as const,
+          margin: { left: margin, right: margin },
+          styles: { font: "helvetica", fontSize: 8, cellPadding: 2, textColor: [35, 49, 70] as [number, number, number] },
+          headStyles: { fillColor: [13, 71, 161] as [number, number, number], textColor: [255, 255, 255] as [number, number, number], fontStyle: "bold" as const },
+          alternateRowStyles: { fillColor: [245, 248, 252] as [number, number, number] },
+          columnStyles: { 0: { cellWidth: 91 }, 1: { halign: "right" as const }, 2: { halign: "right" as const } },
+          startY: 35,
+        };
+
+        if (statementType === "income" || statementType === "balance") {
+          const isIncome = statementType === "income";
+          const definitions = isIncome ? incomeRows : balanceRows;
+          const current = isIncome ? data.income_statement.current : data.balance_sheet.current;
+          const prior = isIncome ? data.income_statement.prior : data.balance_sheet.prior;
+          autoTable(pdf, {
+            ...tableOptions,
+            head: [["", `Current (${isIncome ? currentLabel : data.periods.current_end})`, `Prior (${isIncome ? priorLabel : data.periods.prior_end})`]],
+            body: definitions.map(([label, key]) => [
+              label,
+              money(current[key], currency),
+              money(prior[key], currency),
+            ]),
+          });
+          if (!isIncome) {
+            const finalY = lastTableEndY(pdf) + 6;
+            pdf.setFontSize(8);
+            pdf.setTextColor(91, 105, 125);
+            pdf.text(
+              `Accounting equation check: ${checkStatus(data.balance_sheet.current.balance_check)}  |  Prior: ${checkStatus(data.balance_sheet.prior.balance_check)}`,
+              margin,
+              Math.min(finalY, pdf.internal.pageSize.getHeight() - margin),
+              { maxWidth: pageWidth - margin * 2 },
+            );
+          }
+          return;
+        }
+
+        const flow = data.cash_flow_statement;
+        const flowSections: Array<[string, ComparativeCashFlowCategory, StatementRow[]]> = [
+          ["Operating activities", flow.operating_activities, [
+            ["Net profit", "net_profit"],
+            ["Depreciation", "depreciation"],
+            ["Change in accounts receivable", "accounts_receivable_change"],
+            ["Change in inventory", "inventory_change"],
+            ["Change in prepaid and other current assets", "prepaid_and_other_current_assets_change"],
+            ["Change in accounts payable", "accounts_payable_change"],
+            ["Change in customer deposits", "customer_deposits_change"],
+            ["Change in accrued expenses and taxes", "accrued_expenses_and_taxes_change"],
+            ["Net cash from operating activities", "net"],
+          ]],
+          ["Investing activities", flow.investing_activities, [
+            ["Property, equipment and vehicles", "property_equipment_vehicles"],
+            ["Other long-term assets", "other_long_term_assets_change"],
+            ["Net cash from investing activities", "net"],
+          ]],
+          ["Financing activities", flow.financing_activities, [
+            ["Short-term loans", "short_term_loans_change"],
+            ["Other short-term borrowings", "other_short_term_borrowings_change"],
+            ["Long-term loans", "long_term_loans_change"],
+            ["Lease obligations", "lease_obligations_change"],
+            ["Owner capital contributed", "owners_capital_contributed"],
+            ["Owner drawings", "owners_drawings"],
+            ["Net cash from financing activities", "net"],
+          ]],
+        ];
+
+        let startY = 35;
+        flowSections.forEach(([heading, values, definitions]) => {
+          pdf.setFont("helvetica", "bold");
+          pdf.setFontSize(9);
+          pdf.setTextColor(23, 43, 77);
+          pdf.text(heading, margin, startY + 4);
+          autoTable(pdf, {
+            ...tableOptions,
+            startY: startY + 6,
+            head: [["Activity", `Amount (${currency})`]],
+            body: definitions.map(([label, key]) => [label, money(values[key], currency)]),
+            columnStyles: { 0: { cellWidth: 135 }, 1: { halign: "right" as const } },
+          });
+          startY = lastTableEndY(pdf) + 4;
+        });
+        autoTable(pdf, {
+          ...tableOptions,
+          startY,
+          head: [["Cash summary", `Amount (${currency})`]],
+          body: [
+            ["Net change in cash", money(flow.net_cash_change, currency)],
+            ["Cash at start", money(flow.cash_at_start, currency)],
+            ["Cash at end", money(flow.cash_at_end, currency)],
+          ],
+          columnStyles: { 0: { cellWidth: 135 }, 1: { halign: "right" as const } },
+        });
+        const checkY = lastTableEndY(pdf) + 6;
+        if (checkY < pdf.internal.pageSize.getHeight() - margin) {
+          pdf.setFontSize(8);
+          pdf.setTextColor(91, 105, 125);
+          pdf.text(`Cash reconciliation check: ${checkStatus(flow.cash_check)}`, margin, checkY);
+        }
+      });
+
+      const totalPages = pdf.getNumberOfPages();
+      for (let page = 1; page <= totalPages; page += 1) {
+        pdf.setPage(page);
+        pdf.setFont("helvetica", "normal");
+        pdf.setFontSize(8);
+        pdf.setTextColor(130, 140, 153);
+        pdf.text(`Page ${page} of ${totalPages}`, pageWidth - margin, pdf.internal.pageSize.getHeight() - 7, { align: "right" });
+      }
+      const businessName = data.business.business_name.trim().replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase() || "business";
+      pdf.save(`financial-statements-${businessName}-${data.periods.current_end}.pdf`);
+    } catch (cause: unknown) {
+      setError(`Could not generate the PDF. ${describeError(cause)}`);
+    } finally {
+      setExportingPdf(false);
+    }
+  };
 
   const renderStatement = (statementType: StatementKey) => {
     if (!data) return null;
+    const currentLabel = `${data.periods.current_start} to ${data.periods.current_end}`;
+    const priorLabel = `${data.periods.prior_start} to ${data.periods.prior_end}`;
 
-    if (statementType === "income") {
+    if (statementType === "income" || statementType === "balance") {
+      const income = statementType === "income";
+      const title = income ? "Income Statement" : "Balance Sheet";
+      const currentValues = income ? data.income_statement.current : data.balance_sheet.current;
+      const priorValues = income ? data.income_statement.prior : data.balance_sheet.prior;
+      const definitions = income ? incomeRows : balanceRows;
+      const currentPeriodLabel = income ? currentLabel : `As of ${data.periods.current_end}`;
+      const priorPeriodLabel = income ? priorLabel : `As of ${data.periods.prior_end}`;
       return (
         <div className="statement-paper">
           <div className="statement-header">
             <div>
-              <span className="eyebrow">FINANCIAL REPORT</span>
-              <h2>Income Statement</h2>
+              <span className="eyebrow">{data.business.business_name}</span>
+              <h2>{title}</h2>
             </div>
-            <div className="statement-meta">Period: Current ledger</div>
+            <div className="statement-meta">{currency}</div>
           </div>
-
-          <div className="statement-section">
-            <div className="statement-row"><span>Revenue</span><strong>{money(data.income_statement.revenue)}</strong></div>
-            <div className="statement-row"><span>Cost of goods sold (COGS)</span><strong>{money(data.income_statement.cost_of_goods_sold)}</strong></div>
-            <div className="statement-row statement-total"><span>Gross profit</span><strong>{money(data.income_statement.gross_profit)}</strong></div>
-            <div className="statement-row"><span>Operating expenses</span><strong>{money(data.income_statement.operating_expenses)}</strong></div>
-            <div className="statement-row"><span>Interest expense</span><strong>{money(data.income_statement.interest_expense)}</strong></div>
-            <div className="statement-row statement-total"><span>Net profit / loss</span><strong>{money(data.income_statement.net_income)}</strong></div>
-          </div>
-        </div>
-      );
-    }
-
-    if (statementType === "balance") {
-      return (
-        <div className="statement-paper">
-          <div className="statement-header">
-            <div>
-              <span className="eyebrow">FINANCIAL REPORT</span>
-              <h2>Balance Sheet</h2>
-            </div>
-            <div className="statement-meta">As of: Current balances</div>
-          </div>
-
           <div className="statement-grid">
             <div className="statement-section">
-              <h3>Assets</h3>
-              <div className="statement-row statement-total"><span>Total assets</span><strong>{money(data.balance_sheet.assets_total)}</strong></div>
+              <h3>Current · {currentPeriodLabel}</h3>
+              {rows(currentValues, definitions, currency)}
             </div>
             <div className="statement-section">
-              <h3>Liabilities</h3>
-              <div className="statement-row statement-total"><span>Total liabilities</span><strong>{money(data.balance_sheet.liabilities_total)}</strong></div>
-            </div>
-            <div className="statement-section stat-wide">
-              <h3>Equity</h3>
-              <div className="statement-row"><span>Owner's equity</span><strong>{money(data.balance_sheet.equity_total)}</strong></div>
-              <div className="statement-row statement-total"><span>Total equity</span><strong>{money(data.balance_sheet.equity_total)}</strong></div>
+              <h3>Prior · {priorPeriodLabel}</h3>
+              {rows(priorValues, definitions, currency)}
             </div>
           </div>
-
-          <div className="statement-footnote">
-            Accounting equation check: {data.balance_sheet.balance_check ? "Balanced" : "Needs review"}
-          </div>
+          {statementType === "balance" ? (
+            <div className="statement-footnote">
+              Accounting equation check: {checkStatus(data.balance_sheet.current.balance_check)}
+              {" · "}
+              Prior: {checkStatus(data.balance_sheet.prior.balance_check)}
+            </div>
+          ) : null}
         </div>
       );
     }
+
+    const flow = data.cash_flow_statement;
+    const flowSections: Array<[string, Record<string, string | number>, StatementRow[]]> = [
+      ["Operating activities", flow.operating_activities, [
+        ["Net profit", "net_profit"],
+        ["Depreciation", "depreciation"],
+        ["Change in accounts receivable", "accounts_receivable_change"],
+        ["Change in inventory", "inventory_change"],
+        ["Change in prepaid and other current assets", "prepaid_and_other_current_assets_change"],
+        ["Change in accounts payable", "accounts_payable_change"],
+        ["Change in customer deposits", "customer_deposits_change"],
+        ["Change in accrued expenses and taxes", "accrued_expenses_and_taxes_change"],
+        ["Net cash from operating activities", "net"],
+      ]],
+      ["Investing activities", flow.investing_activities, [
+        ["Property, equipment and vehicles", "property_equipment_vehicles"],
+        ["Other long-term assets", "other_long_term_assets_change"],
+        ["Net cash from investing activities", "net"],
+      ]],
+      ["Financing activities", flow.financing_activities, [
+        ["Short-term loans", "short_term_loans_change"],
+        ["Other short-term borrowings", "other_short_term_borrowings_change"],
+        ["Long-term loans", "long_term_loans_change"],
+        ["Lease obligations", "lease_obligations_change"],
+        ["Owner capital contributed", "owners_capital_contributed"],
+        ["Owner drawings", "owners_drawings"],
+        ["Net cash from financing activities", "net"],
+      ]],
+    ];
 
     return (
       <div className="statement-paper">
         <div className="statement-header">
           <div>
-            <span className="eyebrow">FINANCIAL REPORT</span>
+            <span className="eyebrow">{data.business.business_name}</span>
             <h2>Cash Flow Statement</h2>
           </div>
-          <div className="statement-meta">Cash movement summary</div>
+          <div className="statement-meta">{currentLabel} · {currency}</div>
         </div>
-
+        {flowSections.map(([heading, values, definitions]) => (
+          <div className="statement-section" key={heading}>
+            <h3>{heading}</h3>
+            {definitions.map(([label, key]) => (
+              <div className="statement-row" key={key}>
+                <span>{label}</span>
+                <strong>{money(values[key], currency)}</strong>
+              </div>
+            ))}
+          </div>
+        ))}
         <div className="statement-section">
-          <h3>Cash from operating activities</h3>
-          <div className="statement-row"><span>Inflows</span><strong>{money(data.cash_flow_statement.operating_activities.inflows)}</strong></div>
-          <div className="statement-row"><span>Outflows</span><strong>{money(data.cash_flow_statement.operating_activities.outflows)}</strong></div>
-          <div className="statement-row statement-total"><span>Net cash from operating activities</span><strong>{money(data.cash_flow_statement.operating_activities.net)}</strong></div>
+          <div className="statement-row statement-total">
+            <span>Net change in cash</span>
+            <strong>{money(flow.net_cash_change, currency)}</strong>
+          </div>
+          <div className="statement-row"><span>Cash at start</span><strong>{money(flow.cash_at_start, currency)}</strong></div>
+          <div className="statement-row"><span>Cash at end</span><strong>{money(flow.cash_at_end, currency)}</strong></div>
         </div>
-
-        <div className="statement-section">
-          <h3>Cash from investing activities</h3>
-          <div className="statement-row"><span>Inflows</span><strong>{money(data.cash_flow_statement.investing_activities.inflows)}</strong></div>
-          <div className="statement-row"><span>Outflows</span><strong>{money(data.cash_flow_statement.investing_activities.outflows)}</strong></div>
-          <div className="statement-row statement-total"><span>Net cash from investing activities</span><strong>{money(data.cash_flow_statement.investing_activities.net)}</strong></div>
-        </div>
-
-        <div className="statement-section">
-          <h3>Cash from financing activities</h3>
-          <div className="statement-row"><span>Inflows</span><strong>{money(data.cash_flow_statement.financing_activities.inflows)}</strong></div>
-          <div className="statement-row"><span>Outflows</span><strong>{money(data.cash_flow_statement.financing_activities.outflows)}</strong></div>
-          <div className="statement-row statement-total"><span>Net cash from financing activities</span><strong>{money(data.cash_flow_statement.financing_activities.net)}</strong></div>
-        </div>
-
-        <div className="statement-section">
-          <div className="statement-row statement-total"><span>Net change in cash</span><strong>{money(data.cash_flow_statement.net_cash_change)}</strong></div>
+        <div className="statement-footnote">
+          Cash reconciliation check: {checkStatus(flow.cash_check)}
         </div>
       </div>
     );
-  };
-
-  const handleScopeChange = (value: ReportScope) => {
-    setReportScope(value);
-    if (value !== "all") {
-      setActiveTab(value);
-    }
   };
 
   return (
@@ -180,43 +474,78 @@ export default function StatementsPage({ businessId }: StatementsPageProps) {
       <PageHeading
         eyebrow="WORKSPACE / REPORTS"
         title="Financial statements"
-        description="Paper-style accounting statements for the current business. Choose a single report or print the full set as a package."
+        description="Comparative statements are calculated from posted journal entries. Income and balance sheet checks reconcile automatically."
         action={
           <div className="button-row">
             <button className="button button-secondary" type="button" onClick={() => setRefreshKey((value) => value + 1)}>
               <RefreshCw size={16} /> Refresh
             </button>
-            <button className="button button-primary" type="button" onClick={() => window.print()} disabled={emptyState || loading || !data}>
-              <Printer size={16} /> Print / PDF
+            <button className="button button-primary" type="button" onClick={downloadPdf} disabled={loading || exportingPdf || !data}>
+              <Download size={16} /> {exportingPdf ? "Preparing PDF..." : "Download PDF"}
             </button>
           </div>
         }
       />
 
       {error ? <Notice kind="error">{error}</Notice> : null}
+      {notice ? <Notice kind="success">{notice}</Notice> : null}
+
+      <section className="surface report-setup" aria-label="Statement setup">
+        <div className="report-setup-heading">
+          <div>
+            <span className="eyebrow">REPORT SETUP</span>
+            <h2>Choose your reporting period</h2>
+          </div>
+          <p>The prior period is calculated automatically.</p>
+        </div>
+        <div className="report-setup-grid">
+          <label className="field report-setup-period">
+            <span>Period type</span>
+            <select value={periodType} onChange={(event) => setPeriodType(event.target.value as PeriodType)}>
+              <option value="month">Month</option>
+              <option value="quarter">Quarter</option>
+              <option value="year">Year</option>
+            </select>
+          </label>
+          <label className="field report-setup-date">
+            <span>Date within current period</span>
+            <input type="date" value={selectedDate} onChange={(event) => setSelectedDate(event.target.value)} />
+          </label>
+          <div className="report-currency-control">
+            <label className="field">
+              <span>Business currency (ISO code)</span>
+              <input
+                id="statement-currency"
+                value={currency}
+                maxLength={3}
+                onChange={(event) => setCurrency(event.target.value.toUpperCase())}
+              />
+            </label>
+            <button className="button button-secondary report-currency-save" type="button" onClick={saveCurrency} disabled={savingCurrency || loading}>
+              <Save size={16} /> {savingCurrency ? "Saving..." : "Save"}
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {periods ? (
+        <p className="forecast-period">
+          Current period: <strong>{periods.start_date} – {periods.end_date}</strong>
+          {" · "}Prior period: <strong>{periods.prior_start_date} – {periods.prior_end_date}</strong>
+        </p>
+      ) : null}
 
       {loading ? <LoadingState label="Loading statements" /> : null}
 
-      {!loading && !data ? null : null}
-
-      {!loading && !emptyState && data ? (
+      {!loading && data ? (
         <>
           <div className="report-controls">
             <div className="segmented-control statement-tabs" aria-label="Statement selector">
-              <button type="button" className={activeTab === "income" ? "segment-active" : ""} onClick={() => { setActiveTab("income"); setReportScope("income"); }}>Income statement</button>
-              <button type="button" className={activeTab === "balance" ? "segment-active" : ""} onClick={() => { setActiveTab("balance"); setReportScope("balance"); }}>Balance sheet</button>
-              <button type="button" className={activeTab === "cash" ? "segment-active" : ""} onClick={() => { setActiveTab("cash"); setReportScope("cash"); }}>Cash flow</button>
+              <button type="button" className={reportScope === "income" ? "segment-active" : ""} onClick={() => setReportScope("income")}>Income statement</button>
+              <button type="button" className={reportScope === "balance" ? "segment-active" : ""} onClick={() => setReportScope("balance")}>Balance sheet</button>
+              <button type="button" className={reportScope === "cash" ? "segment-active" : ""} onClick={() => setReportScope("cash")}>Cash flow</button>
+              <button type="button" className={reportScope === "all" ? "segment-active" : ""} onClick={() => setReportScope("all")}>All statements</button>
             </div>
-
-            <label className="field select-field">
-              <span>Export scope</span>
-              <select value={reportScope} onChange={(event) => handleScopeChange(event.target.value as ReportScope)}>
-                <option value="income">Income statement</option>
-                <option value="balance">Balance sheet</option>
-                <option value="cash">Cash flow statement</option>
-                <option value="all">All 3 statements</option>
-              </select>
-            </label>
           </div>
 
           {reportScope === "all" ? (
@@ -225,17 +554,15 @@ export default function StatementsPage({ businessId }: StatementsPageProps) {
               {renderStatement("balance")}
               {renderStatement("cash")}
             </div>
-          ) : (
-            renderStatement(activeTab)
-          )}
+          ) : renderStatement(reportScope)}
         </>
       ) : null}
 
-      {!loading && emptyState ? (
+      {!loading && !data && !error ? (
         <div className="surface empty-state large-empty">
           <div className="empty-icon"><FileText size={20} /></div>
-          <h2>No statement available yet</h2>
-          <p>Complete your opening position and add at least one transaction to generate a printable financial statement.</p>
+          <h2>No statement available</h2>
+          <p>Complete setup and add journal entries to generate financial statements.</p>
         </div>
       ) : null}
     </div>

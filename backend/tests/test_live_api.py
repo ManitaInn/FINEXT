@@ -15,7 +15,11 @@ from app.models.account_balance import AccountBalance
 from app.models.auth import AuthSession, BusinessMembership, User
 from app.models.business import Business
 from app.models.inventory_item import InventoryItem
+from app.models.journal_entry import JournalEntry, JournalLine
+from app.models.loan import LoanRecord
 from app.models.opening_position import OpeningPosition
+from sqlalchemy import inspect, text
+
 from app.models.party_balance import PartyBalance
 from app.models.transaction import Transaction
 
@@ -26,6 +30,7 @@ BUSINESS_PAYLOAD = {
     "owner_name": "Test Owner",
     "contact": "test@example.com",
     "business_type": "retail",
+    "business_sub_type": "Grocery store",
     "location": "Phnom Penh",
     "years_of_operation": 1,
     "main_products_services": "test goods",
@@ -47,10 +52,29 @@ def _cleanup(business_id: str, user_id: str):
     gen = get_db()
     db = next(gen)
     try:
+        journal_ids = (
+            db.query(JournalEntry.id)
+            .filter(JournalEntry.business_id == key)
+            .subquery()
+        )
+        db.query(JournalLine).filter(
+            JournalLine.journal_entry_id.in_(journal_ids)
+        ).delete(synchronize_session=False)
+        db.query(JournalEntry).filter(
+            JournalEntry.business_id == key
+        ).update({JournalEntry.reversal_of_id: None}, synchronize_session=False)
+        db.query(JournalEntry).filter(
+            JournalEntry.business_id == key
+        ).delete(synchronize_session=False)
+        db.query(LoanRecord).filter(LoanRecord.business_id == key).delete(
+            synchronize_session=False
+        )
         db.query(Transaction).filter(Transaction.business_id == key).delete()
         db.query(AccountBalance).filter(AccountBalance.business_id == key).delete()
         db.query(InventoryItem).filter(InventoryItem.business_id == key).delete()
         db.query(PartyBalance).filter(PartyBalance.business_id == key).delete()
+        if "risk_forecasts" in inspect(db.get_bind()).get_table_names():  # left by the removed ML forecast
+            db.execute(text("DELETE FROM risk_forecasts WHERE business_id = :bid"), {"bid": key})
         if hasattr(OpeningPosition, "business_id"):
             db.query(OpeningPosition).filter(OpeningPosition.business_id == key).delete()
         db.query(BusinessMembership).filter(BusinessMembership.business_id == key).delete()
@@ -82,6 +106,7 @@ def signed_up_account(client):
         f"Status {response.status_code}: {response.text}"
     )
     result = response.json()
+    assert result["business"]["business_sub_type"] == BUSINESS_PAYLOAD["business_sub_type"]
     bid = str(result["business"]["id"])
     user_id = str(result["user"]["id"])
     client.headers["Authorization"] = f"Bearer {result['access_token']}"
@@ -131,6 +156,16 @@ def test_workspace_requires_opening_position(client, signed_up_account):
     )
     assert response.status_code == 200, response.text
     assert client.get(f"/business/{business_id}/balances").status_code == 200
+
+
+def test_new_account_lists_only_its_fresh_business(client, signed_up_account):
+    response = client.get("/business/")
+
+    assert response.status_code == 200, response.text
+    businesses = response.json()
+    assert len(businesses) == 1
+    assert businesses[0]["id"] == signed_up_account["business"]["id"]
+    assert businesses[0]["has_opening_position"] is False
 
 
 def test_realistic_flow(client, business_id):

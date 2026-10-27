@@ -16,6 +16,7 @@ const EMPTY_BUSINESS: BusinessCreate = {
   owner_name: "",
   contact: "",
   business_type: "retail",
+  business_sub_type: "",
   location: "",
   years_of_operation: 0,
   registration_status: "unregistered",
@@ -25,9 +26,6 @@ const EMPTY_BUSINESS: BusinessCreate = {
 
 export default function AuthPage({ onAuthenticated, initialMode = "signup", onBack }: AuthPageProps) {
   const [mode, setMode] = useState<"signup" | "login">(initialMode);
-  // Signup is split in two: 1 = login details, 2 = business details.
-  // Login mode only ever uses step 1.
-  const [step, setStep] = useState<1 | 2>(1);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -36,7 +34,6 @@ export default function AuthPage({ onAuthenticated, initialMode = "signup", onBa
   const [error, setError] = useState<string | null>(null);
 
   const isSignup = mode === "signup";
-  const onBusinessStep = isSignup && step === 2;
 
   function updateBusiness(field: keyof BusinessCreate, value: string | number) {
     setBusiness((current) => ({ ...current, [field]: value }));
@@ -44,17 +41,11 @@ export default function AuthPage({ onAuthenticated, initialMode = "signup", onBa
 
   function handleBack() {
     setError(null);
-    if (onBusinessStep) {
-      // State lives in this component, so everything typed in step 1 is kept.
-      setStep(1);
-    } else {
-      onBack?.();
-    }
+    onBack?.();
   }
 
   function switchMode() {
     setMode(isSignup ? "login" : "signup");
-    setStep(1);
     setError(null);
   }
 
@@ -62,13 +53,8 @@ export default function AuthPage({ onAuthenticated, initialMode = "signup", onBa
     event.preventDefault();
     setError(null);
 
-    // Step 1 of signup: validate, then move on. Nothing is sent to the API yet.
-    if (isSignup && step === 1) {
-      if (password !== confirmPassword) {
-        setError("Those passwords do not match. Check them and try again.");
-        return;
-      }
-      setStep(2);
+    if (isSignup && password !== confirmPassword) {
+      setError("Those passwords do not match. Check them and try again.");
       return;
     }
 
@@ -93,20 +79,18 @@ export default function AuthPage({ onAuthenticated, initialMode = "signup", onBa
     }
   }
 
-  const eyebrow = !isSignup ? "ACCOUNT ACCESS" : `ACCOUNT SETUP · STEP ${step} OF 2`;
-  const heading = !isSignup ? "Welcome back" : step === 1 ? "Create your account" : "Tell us about your business";
+  const eyebrow = !isSignup ? "ACCOUNT ACCESS" : "ACCOUNT SETUP";
+  const heading = !isSignup ? "Welcome back" : "Create your account";
   const subheading = !isSignup
     ? "Sign in to continue to your business workspace."
-    : step === 1
-      ? "Start with your login details. Your business details come next."
-      : "These details will be saved to your business profile, then you can set its starting balances.";
-  const submitLabel = !isSignup ? "Sign in" : step === 1 ? "Continue" : "Create account and business";
+    : "Set up your login and business profile together. You can add starting balances next.";
+  const submitLabel = !isSignup ? "Sign in" : "Create account and business";
 
   return (
     <main className="auth-page">
       <div className="auth-intro">
         <a className="auth-brand" href="#home">FINEXT<small>SME FINANCE</small></a>
-        {onBack || onBusinessStep ? (
+        {onBack ? (
           <button className="button button-quiet auth-back" type="button" onClick={handleBack}>
             <ArrowLeft size={15} /> Back
           </button>
@@ -120,23 +104,64 @@ export default function AuthPage({ onAuthenticated, initialMode = "signup", onBa
       <section className={`surface auth-surface ${isSignup ? "" : "auth-surface-login"}`}>
 
         <form className={`form-grid auth-form ${isSignup ? "" : "auth-form-login"}`} onSubmit={submit}>
-          {!onBusinessStep ? (
+          {isSignup ? (
             <>
+              <div className="auth-form-section">
+                <h2>Account details</h2>
+                <p>Create the login you will use to access FINEXT.</p>
+              </div>
               <label className="field"><span>Email address</span><input autoComplete="email" required type="email" value={email} onChange={(event) => setEmail(event.target.value)} /></label>
-              <label className="field"><span>Password{isSignup ? " (at least 12 characters)" : ""}</span><input autoComplete={isSignup ? "new-password" : "current-password"} minLength={isSignup ? 12 : 1} maxLength={128} required type="password" value={password} onChange={(event) => setPassword(event.target.value)} /></label>
-              {isSignup ? <label className="field"><span>Confirm password</span><input autoComplete="new-password" minLength={12} maxLength={128} required type="password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} /></label> : null}
-            </>
-          ) : (
-            <>
-              <label className="field"><span>Business name</span><input autoFocus maxLength={160} required value={business.business_name} onChange={(event) => updateBusiness("business_name", event.target.value)} /></label>
-              <label className="field"><span>Owner name</span><input maxLength={160} required value={business.owner_name} onChange={(event) => updateBusiness("owner_name", event.target.value)} /></label>
-              <label className="field"><span>Phone or email</span><input maxLength={160} required value={business.contact} onChange={(event) => updateBusiness("contact", event.target.value)} /></label>
-              <label className="field"><span>Business category</span><input maxLength={120} required value={business.business_type} onChange={(event) => updateBusiness("business_type", event.target.value)} /></label>
-              <label className="field"><span>Location</span><input maxLength={160} required value={business.location} onChange={(event) => updateBusiness("location", event.target.value)} /></label>
+              <label className="field"><span>Password (at least 12 characters)</span><input autoComplete="new-password" minLength={12} maxLength={128} required type="password" value={password} onChange={(event) => setPassword(event.target.value)} /></label>
+              <label className="field"><span>Confirm password</span><input autoComplete="new-password" minLength={12} maxLength={128} required type="password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} /></label>
+
+              <div className="auth-form-section">
+                <h2>Business details</h2>
+                <p>These details will be saved to your business profile.</p>
+              </div>
+              <label className="field"><span>Business name</span><input autoComplete="organization" maxLength={160} required value={business.business_name} onChange={(event) => updateBusiness("business_name", event.target.value)} /></label>
+              <label className="field"><span>Owner name</span><input autoComplete="name" maxLength={160} required value={business.owner_name} onChange={(event) => updateBusiness("owner_name", event.target.value)} /></label>
+              <label className="field"><span>Phone or email</span><input autoComplete="tel" maxLength={160} required value={business.contact} onChange={(event) => updateBusiness("contact", event.target.value)} /></label>
+              <label className="field"><span>Industry</span><input maxLength={120} placeholder="e.g. Retail" required value={business.business_type} onChange={(event) => updateBusiness("business_type", event.target.value)} /></label>
+              <label className="field"><span>Specific business type</span><input maxLength={120} placeholder="e.g. Grocery store, clothing shop" required value={business.business_sub_type ?? ""} onChange={(event) => updateBusiness("business_sub_type", event.target.value)} /></label>
+              <label className="field"><span>Province / municipality</span>
+                <select required value={business.location} onChange={(event) => updateBusiness("location", event.target.value)}>
+                  <option value="" disabled>Select a province or municipality</option>
+                  <option>Phnom Penh</option>
+                  <option>Banteay Meanchey</option>
+                  <option>Battambang</option>
+                  <option>Kampong Cham</option>
+                  <option>Kampong Chhnang</option>
+                  <option>Kampong Speu</option>
+                  <option>Kampong Thom</option>
+                  <option>Kampot</option>
+                  <option>Kandal</option>
+                  <option>Kep</option>
+                  <option>Koh Kong</option>
+                  <option>Kratié</option>
+                  <option>Mondulkiri</option>
+                  <option>Oddar Meanchey</option>
+                  <option>Pailin</option>
+                  <option>Preah Sihanouk</option>
+                  <option>Preah Vihear</option>
+                  <option>Prey Veng</option>
+                  <option>Pursat</option>
+                  <option>Ratanakiri</option>
+                  <option>Siem Reap</option>
+                  <option>Stung Treng</option>
+                  <option>Svay Rieng</option>
+                  <option>Takeo</option>
+                  <option>Tbong Khmum</option>
+                </select>
+              </label>
               <label className="field"><span>Years operating</span><input min="0" step="1" required type="number" value={business.years_of_operation} onChange={(event) => updateBusiness("years_of_operation", Number(event.target.value))} /></label>
               <label className="field"><span>Registration status</span><select value={business.registration_status} onChange={(event) => updateBusiness("registration_status", event.target.value)}><option value="unregistered">Unregistered</option><option value="registered">Registered</option></select></label>
               {business.registration_status === "registered" ? <label className="field"><span>Registration number</span><input value={business.registration_number ?? ""} onChange={(event) => updateBusiness("registration_number", event.target.value)} /></label> : null}
               <label className="field field-wide"><span>Main products or services</span><textarea rows={2} value={business.main_products_services ?? ""} onChange={(event) => updateBusiness("main_products_services", event.target.value)} /></label>
+            </>
+          ) : (
+            <>
+              <label className="field"><span>Email address</span><input autoComplete="email" required type="email" value={email} onChange={(event) => setEmail(event.target.value)} /></label>
+              <label className="field"><span>Password</span><input autoComplete="current-password" maxLength={128} required type="password" value={password} onChange={(event) => setPassword(event.target.value)} /></label>
             </>
           )}
 
