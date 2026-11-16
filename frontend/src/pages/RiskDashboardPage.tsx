@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import { AlertCircle, AlertTriangle, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Info, RefreshCw } from "lucide-react";
+import { AlertCircle, AlertTriangle, CheckCircle2, ChevronDown, Info, RefreshCw } from "lucide-react";
 
 import { api, clearGetCache, type FinancialRatio, type LoanScenarioAssessment, type RiskAnalysis, type RiskSignal, type UUID } from "../lib/api";
 import { describeError } from "../lib/errors";
@@ -17,10 +17,6 @@ function money(value: string | number | undefined): string {
   return numeric.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-function percent(value: string | number | undefined): string {
-  const numeric = Number(value ?? 0);
-  return `${numeric.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`;
-}
 
 
 function ratioStatusLabel(status: FinancialRatio["status"]): string {
@@ -103,48 +99,42 @@ const SEVERITY = {
   low: { label: "Minor", icon: Info },
 } as const;
 
-function SignalCard({ signal, scorePoints }: { signal: RiskSignal; scorePoints?: number }) {
+/** One line per problem: what to do, with the reason and remaining steps one click away. */
+function TodoItem({ signal }: { signal: RiskSignal }) {
   const say = usePlainText();
-  const severity = SEVERITY[signal.severity];
-  const SeverityIcon = severity.icon;
   const [headline, ...rest] = say(plural(signal.detected_pattern)).split(/;\s*/);
   const detail = rest.join("; ");
   const steps = signal.suggested_action ? actionSteps(say(signal.suggested_action)) : [];
   const caption = SIGNAL_UNITS[signal.metric]?.caption;
+  const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
   return (
-    <article className={`risk-signal-card risk-signal-${signal.severity}`}>
-      <div className="risk-signal-head">
-        <span className="risk-signal-icon"><SeverityIcon size={16} /></span>
-        <span className="risk-signal-category">{say(signal.category)}</span>
-        {scorePoints ? <span className="risk-signal-score" title="Added to your risk score">+{scorePoints}</span> : null}
-        <span className={`risk-severity risk-${signal.severity}`}>{severity.label}</span>
-      </div>
-      <div className="risk-signal-body">
-        <div className="risk-signal-stat">
-          <strong>{signalValue(signal.metric, signal.value)}</strong>
-          {caption ? <small>{caption}</small> : null}
-        </div>
-        <p className="risk-signal-headline">{headline.charAt(0).toUpperCase() + headline.slice(1)}</p>
-        {detail ? <p className="risk-signal-detail">{detail.charAt(0).toUpperCase() + detail.slice(1)}</p> : null}
-      </div>
-      <details className="risk-signal-extra">
-        <summary>{steps.length ? "What to do" : "Why this matters"} <ChevronDown size={14} /></summary>
-        {steps.length ? (
-          <ul className="risk-signal-steps">
-            {steps.map((step) => <li key={step}>{step}</li>)}
-          </ul>
-        ) : null}
-        <div className="risk-signal-why">
-          <span>Common causes</span>
-          <p>{say(signal.explanation)}</p>
+    <li className={`risk-todo risk-todo-${signal.severity}`}>
+      <details>
+        <summary>
+          <span className="risk-todo-dot" aria-hidden="true" />
+          <span className="risk-todo-text">
+            <strong>{steps[0] ?? sentence(headline)}</strong>
+            <small>{steps[0] ? sentence(headline) : say(signal.category)}{detail ? ` · ${sentence(detail)}` : ""}</small>
+          </span>
+          <span className="risk-todo-tag">{SEVERITY[signal.severity].label}</span>
+          <ChevronDown size={16} className="risk-todo-chevron" />
+        </summary>
+        <div className="risk-todo-body">
+          <p className="risk-todo-number"><strong>{signalValue(signal.metric, signal.value)}</strong>{caption ? ` ${caption}` : ""}</p>
+          {steps.length > 1 ? (
+            <ul className="risk-signal-steps">
+              {steps.slice(1).map((step) => <li key={step}>{step}</li>)}
+            </ul>
+          ) : null}
+          <p className="risk-todo-why"><span>Why it happens:</span> {say(signal.explanation)}</p>
         </div>
       </details>
-    </article>
+    </li>
   );
 }
 
-type ExploreTab = "ratios" | "borrowing" | "method";
+type ExploreTab = "trends" | "ratios" | "borrowing" | "method";
 
 const fixed = (value: number, digits = 2) => value.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits });
 
@@ -462,9 +452,25 @@ export default function RiskDashboardPage({ businessId }: RiskDashboardPageProps
   const [scenarioLoading, setScenarioLoading] = useState(false);
   const [scenarioError, setScenarioError] = useState<string | null>(null);
   const [selectedRatioKey, setSelectedRatioKey] = useState("");
-  const signalRowRef = useRef<HTMLDivElement>(null);
-  const [signalScroll, setSignalScroll] = useState({ start: true, end: true });
-  const [exploreTab, setExploreTab] = useState<ExploreTab>("ratios");
+  const [showAllTodos, setShowAllTodos] = useState(false);
+  const [exploreTab, setExploreTab] = useState<ExploreTab>("trends");
+  const [analysisOpen, setAnalysisOpen] = useState(() => {
+    try {
+      return localStorage.getItem("finext.fullAnalysis") === "open";
+    } catch {
+      return false;
+    }
+  });
+  function toggleAnalysis() {
+    setAnalysisOpen((open) => {
+      try {
+        localStorage.setItem("finext.fullAnalysis", open ? "closed" : "open");
+      } catch {
+        // The choice just isn't remembered next time.
+      }
+      return !open;
+    });
+  }
 
   useEffect(() => {
     let current = true;
@@ -503,12 +509,6 @@ export default function RiskDashboardPage({ businessId }: RiskDashboardPageProps
     };
   }, [businessId, refreshKey]);
 
-  useEffect(() => {
-    updateSignalScroll();
-    window.addEventListener("resize", updateSignalScroll);
-    return () => window.removeEventListener("resize", updateSignalScroll);
-  }, [data]);
-
   async function assessScenario() {
     setScenarioLoading(true);
     setScenarioError(null);
@@ -526,14 +526,33 @@ export default function RiskDashboardPage({ businessId }: RiskDashboardPageProps
     }
   }
 
-  const metrics = useMemo(() => {
+  // The summary answers four everyday questions instead of showing ratios.
+  const questions = useMemo(() => {
     if (!data) return [];
-    const { net_profit_margin, current_ratio, working_capital, operating_cash_flow } = data.metrics;
+    const { net_profit_margin, current_ratio } = data.metrics;
+    const margin = Number(net_profit_margin);
+    const ratio = current_ratio === null ? null : Number(current_ratio);
+    const overdue = data.signals.find((signal) => signal.metric === "customer_days_overdue");
+    const debt = data.debt_assessment?.over_indebtedness.status;
     return [
-      { label: "Profit margin", value: percent(net_profit_margin), hint: "of revenue kept as profit", negative: Number(net_profit_margin) < 0 },
-      { label: "Current ratio", value: current_ratio === null ? "N/A" : `${money(current_ratio)}x`, hint: "cash and short-term items vs. bills due", negative: current_ratio !== null && Number(current_ratio) < 1 },
-      { label: "Working capital", value: money(working_capital), hint: "cushion after short-term bills", negative: Number(working_capital) < 0 },
-      { label: "Operating cash flow", value: money(operating_cash_flow), hint: "cash made by running the business", negative: Number(operating_cash_flow) < 0 },
+      margin > 0
+        ? { tone: "good", question: "Making a profit?", answer: "Yes", detail: `You keep $${fixed(margin)} of every $100 of sales` }
+        : { tone: "danger", question: "Making a profit?", answer: "No", detail: "Costs are higher than sales" },
+      ratio === null
+        ? { tone: "good", question: "Can you pay your bills?", answer: "Yes", detail: "No bills due right now" }
+        : ratio >= 1.2
+          ? { tone: "good", question: "Can you pay your bills?", answer: "Yes", detail: `$${fixed(ratio)} for every $1 due within a year` }
+          : ratio >= 1
+            ? { tone: "warning", question: "Can you pay your bills?", answer: "Only just", detail: `$${fixed(ratio)} for every $1 due within a year` }
+            : { tone: "danger", question: "Can you pay your bills?", answer: "Not yet", detail: `Only $${fixed(ratio)} for every $1 due within a year` },
+      overdue
+        ? { tone: overdue.severity === "high" ? "danger" : "warning", question: "Are customers paying on time?", answer: "Some are late", detail: plural(overdue.detected_pattern).split(/;\s*/).slice(1).join(" ") || plural(overdue.detected_pattern) }
+        : { tone: "good", question: "Are customers paying on time?", answer: "Yes", detail: "No customer is more than 30 days late" },
+      debt === "over_indebted"
+        ? { tone: "danger", question: "Owe too much?", answer: "Yes", detail: "Debt is past the safe limits" }
+        : debt === "approaching"
+          ? { tone: "warning", question: "Owe too much?", answer: "Getting close", detail: "Debt is near the safe limits" }
+          : { tone: "good", question: "Owe too much?", answer: "No", detail: debt === "no_debt" ? "No loans recorded" : "Loans are within safe limits" },
     ];
   }, [data]);
 
@@ -543,31 +562,10 @@ export default function RiskDashboardPage({ businessId }: RiskDashboardPageProps
   );
   const severityRank = { high: 0, medium: 1, low: 2 };
   const sortedSignals = [...(data?.signals ?? [])].sort((a, b) => severityRank[a.severity] - severityRank[b.severity]);
-  // Only the strongest signal in each category counts towards the score, so only it carries the badge.
-  const categoryPoints = new Map(riskCategories);
-  const scoredSignals = new Map<RiskSignal, number>();
-  for (const signal of sortedSignals) {
-    const points = categoryPoints.get(signal.category);
-    if (points && ![...scoredSignals.keys()].some((scored) => scored.category === signal.category)) {
-      scoredSignals.set(signal, points * 10);
-    }
-  }
   const flaggedRatios = data?.ratio_framework.ratios.filter((ratio) => ratio.status === "red" || ratio.status === "yellow").length ?? 0;
 
-  function updateSignalScroll() {
-    const row = signalRowRef.current;
-    if (!row) return;
-    setSignalScroll({ start: row.scrollLeft <= 4, end: row.scrollLeft + row.clientWidth >= row.scrollWidth - 4 });
-  }
-
-  function scrollSignals(direction: -1 | 1) {
-    const row = signalRowRef.current;
-    const card = row?.firstElementChild as HTMLElement | null;
-    if (!row || !card) return;
-    row.scrollBy({ left: direction * (card.offsetWidth + 12), behavior: "smooth" });
-  }
-
   const tabs: { key: ExploreTab; label: string; badge?: string; tone?: string }[] = data ? [
+    { key: "trends", label: "Monthly trends" },
     { key: "ratios", label: termText("Ratios"), badge: flaggedRatios ? `${flaggedRatios} flagged` : undefined, tone: flaggedRatios ? "warning" : undefined },
     ...(data.debt_assessment || data.loan_readiness ? [{
       key: "borrowing" as const,
@@ -577,7 +575,7 @@ export default function RiskDashboardPage({ businessId }: RiskDashboardPageProps
     }] : []),
     { key: "method", label: "How scoring works" },
   ] : [];
-  const activeTab = tabs.some((tab) => tab.key === exploreTab) ? exploreTab : "ratios";
+  const activeTab = tabs.some((tab) => tab.key === exploreTab) ? exploreTab : "trends";
 
   return (
     <div className="page-stack risk-dashboard-page">
@@ -597,100 +595,66 @@ export default function RiskDashboardPage({ businessId }: RiskDashboardPageProps
 
       {!loading && loadedBusinessId.current === businessId && data ? (
         <>
-          <section className={`surface risk-hero ${scoreTone(data.overall_health)}`}>
-            <div className="risk-hero-top">
-              <div className="risk-hero-copy">
-                <span className="eyebrow">OVERALL HEALTH</span>
-                <h2>{data.overall_health}</h2>
-                <p>{healthHeadline(data)}</p>
-              </div>
-              <div className="risk-hero-score">
-                <div
-                  className={`risk-score-gauge ${scoreTone(data.overall_health)}`}
-                  role="img"
-                  aria-label={`Risk score ${data.overall_risk_score} out of 100, lower is better`}
-                  style={{ background: `conic-gradient(currentColor ${data.overall_risk_score}%, rgb(13 71 161 / 10%) 0)` }}
-                >
-                  <span><strong>{data.overall_risk_score}</strong><small>/100</small></span>
+          <section className={`surface health-card health-${scoreTone(data.overall_health)}`}>
+            <div className="health-verdict">
+              <span className="eyebrow">OVERALL HEALTH</span>
+              <h2>{data.overall_health}</h2>
+              <p>{healthHeadline(data)}</p>
+              <div className="health-score" title="0 is best, 100 is worst. See How scoring works in the full analysis.">
+                <div className="health-score-row">
+                  <span>Risk score</span>
+                  <strong>{data.overall_risk_score}<small>/100</small></strong>
                 </div>
-                <small>Risk score<br />lower is better</small>
+                <span className="risk-score-meter" role="img" aria-label={`Risk score ${data.overall_risk_score} out of 100, lower is better`}>
+                  <span className="risk-score-marker" style={{ left: `${Math.min(100, Math.max(0, data.overall_risk_score))}%` }} />
+                </span>
+                <span className="risk-score-scale" aria-hidden="true"><span>Healthy</span><span>Attention</span><span>At risk</span></span>
               </div>
             </div>
-            {riskCategories.length > 0 ? (
-              <div className="risk-score-build risk-score-build-compact">
-                <div className="risk-score-build-head">
-                  <span>What makes up the score</span>
-                  <small>{riskCategories.map(([category, points]) => `${say(category)} +${points * 10}`).join(" · ")}</small>
-                </div>
-                <div className="risk-score-build-track" role="img" aria-label={`Risk score ${data.overall_risk_score}: ${riskCategories.map(([category, points]) => `${say(category)} ${points * 10}`).join(", ")}`}>
-                  {riskCategories.map(([category, points]) => (
-                    <span
-                      key={category}
-                      className={`risk-score-segment risk-points-${points}`}
-                      style={{ width: `${Math.min(points * 10, 100)}%` }}
-                      title={`${say(category)}: +${points * 10}`}
-                    />
-                  ))}
-                </div>
-                <div className="risk-score-build-scale" aria-hidden="true">
-                  <span style={{ left: "0%" }}>0</span>
-                  <span style={{ left: "20%" }}>20 · Needs attention</span>
-                  <span style={{ left: "60%" }}>60 · At risk</span>
-                  <span style={{ left: "100%" }}>100</span>
-                </div>
-              </div>
-            ) : null}
-            <dl className="risk-hero-metrics">
-              {metrics.map((metric) => (
-                <div key={metric.label}>
-                  <dt><Term>{metric.label}</Term></dt>
-                  <dd className={metric.negative ? "risk-value-negative" : undefined}>{metric.value}</dd>
-                  <small>{say(metric.hint)}</small>
-                </div>
+            <ul className="health-checks">
+              {questions.map((item) => (
+                <li className={`health-check health-check-${item.tone}`} key={item.question}>
+                  <div>
+                    <strong>{item.question}</strong>
+                    <small>{item.detail.charAt(0).toUpperCase() + item.detail.slice(1)}</small>
+                  </div>
+                  <span className="health-pill">{item.answer}</span>
+                </li>
               ))}
-            </dl>
+            </ul>
           </section>
 
           <section className="surface risk-attention">
             <div className="risk-section-head">
-              <h2>What needs attention</h2>
-              <div className="risk-attention-tools">
-                {data.signals.length ? <span className="risk-signal-count">{data.signals.length}</span> : null}
-                {sortedSignals.length > 2 ? (
-                  <>
-                    <button className="icon-button bordered-icon" type="button" aria-label="Previous" disabled={signalScroll.start} onClick={() => scrollSignals(-1)}><ChevronLeft size={16} /></button>
-                    <button className="icon-button bordered-icon" type="button" aria-label="Next" disabled={signalScroll.end} onClick={() => scrollSignals(1)}><ChevronRight size={16} /></button>
-                  </>
-                ) : null}
-              </div>
+              <h2>What to do now</h2>
+              {sortedSignals.length ? <span className="risk-signal-count">{sortedSignals.length}</span> : null}
             </div>
             {sortedSignals.length > 0 ? (
-              <div
-                ref={signalRowRef}
-                className={sortedSignals.length > 2 ? "risk-signal-scroller" : "risk-signal-grid"}
-                onScroll={updateSignalScroll}
-                tabIndex={sortedSignals.length > 2 ? 0 : undefined}
-                aria-label={sortedSignals.length > 2 ? "Signals, scroll sideways for more" : undefined}
-              >
-                {sortedSignals.map((signal) => <SignalCard key={`${signal.category}-${signal.metric}`} signal={signal} scorePoints={scoredSignals.get(signal)} />)}
-              </div>
+              <>
+                <ul className="risk-todos">
+                  {(showAllTodos ? sortedSignals : sortedSignals.slice(0, 3)).map((signal) => <TodoItem key={`${signal.category}-${signal.metric}`} signal={signal} />)}
+                </ul>
+                {sortedSignals.length > 3 ? (
+                  <button className="entry-link" type="button" onClick={() => setShowAllTodos((all) => !all)}>
+                    {showAllTodos ? "Show fewer" : `Show all ${sortedSignals.length}`}
+                  </button>
+                ) : null}
+              </>
             ) : (
-              <p className="risk-signals-clear"><CheckCircle2 size={18} /> {say("All clear. Every metric is within its threshold.")}</p>
+              <p className="risk-signals-clear"><CheckCircle2 size={18} /> Nothing to do right now. Keep recording your entries.</p>
             )}
           </section>
 
-          <section className="surface risk-trend-panel">
-            <div className="risk-section-head">
-              <h2>Monthly trends</h2>
-              <small>Completed months only</small>
-            </div>
-            <RecentTrendsChart points={data.monthly_history ?? []} />
-          </section>
+          <button className="risk-analysis-toggle" type="button" aria-expanded={analysisOpen} onClick={toggleAnalysis}>
+            <span>
+              <strong>{analysisOpen ? "Hide full analysis" : "See full analysis"}</strong>
+              <small>Monthly trends, health checks, borrowing and how the score works</small>
+            </span>
+            <ChevronDown size={18} />
+          </button>
 
+          {analysisOpen ? (
           <section className="surface risk-explore">
-            <div className="risk-section-head">
-              <h2>Dig deeper</h2>
-            </div>
             <div className="risk-tabs" role="tablist" aria-label="Detailed analysis">
               {tabs.map((tab) => (
                 <button
@@ -710,6 +674,13 @@ export default function RiskDashboardPage({ businessId }: RiskDashboardPageProps
             </div>
 
             <div className="risk-tab-panel" id="risk-tab-panel" role="tabpanel" aria-labelledby={`risk-tab-${activeTab}`}>
+              {activeTab === "trends" ? (
+                <>
+                  <p className="hc-waiting">Money in, profit and day-to-day cash for each finished month.</p>
+                  <RecentTrendsChart points={data.monthly_history ?? []} />
+                </>
+              ) : null}
+
               {activeTab === "ratios" ? (() => {
                 const ratios = data.ratio_framework.ratios;
                 const ready = ratios.filter((ratio) => ratio.value !== null && ratio.status !== "unavailable");
@@ -878,6 +849,31 @@ export default function RiskDashboardPage({ businessId }: RiskDashboardPageProps
               })() : null}
 
               {activeTab === "method" ? (
+                <>
+                {riskCategories.length > 0 ? (
+                  <div className="risk-score-build risk-score-build-compact">
+                    <div className="risk-score-build-head">
+                      <span>What makes up the score</span>
+                      <small>{riskCategories.map(([category, points]) => `${say(category)} +${points * 10}`).join(" · ")}</small>
+                    </div>
+                    <div className="risk-score-build-track" role="img" aria-label={`Risk score ${data.overall_risk_score}: ${riskCategories.map(([category, points]) => `${say(category)} ${points * 10}`).join(", ")}`}>
+                      {riskCategories.map(([category, points]) => (
+                        <span
+                          key={category}
+                          className={`risk-score-segment risk-points-${points}`}
+                          style={{ width: `${Math.min(points * 10, 100)}%` }}
+                          title={`${say(category)}: +${points * 10}`}
+                        />
+                      ))}
+                    </div>
+                    <div className="risk-score-build-scale" aria-hidden="true">
+                      <span style={{ left: "0%" }}>0</span>
+                      <span style={{ left: "20%" }}>20 · Needs attention</span>
+                      <span style={{ left: "60%" }}>60 · At risk</span>
+                      <span style={{ left: "100%" }}>100</span>
+                    </div>
+                  </div>
+                ) : null}
                 <div className="risk-rule-list">
                   <div className="risk-rule-item">
                     <strong><Term>Ratio review cadence</Term></strong>
@@ -904,9 +900,11 @@ export default function RiskDashboardPage({ businessId }: RiskDashboardPageProps
                     <span>{say('Each risk category adds up to 30 points: urgent +30, watch +20, minor +10. Only the strongest signal in each category counts, and data-entry checks add nothing. 20 or more means Needs attention; 60 or more means At risk. It is a rule-based score, not a probability.')}</span>
                   </div>
                 </div>
+                </>
               ) : null}
             </div>
           </section>
+          ) : null}
         </>
       ) : null}
     </div>

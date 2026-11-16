@@ -235,7 +235,7 @@ export default function BusinessProfilePage({ business, email, onBusinessUpdated
     { icon: MapPin, label: "Province / municipality", value: business.location },
     { icon: CalendarClock, label: "Years operating", value: String(business.years_of_operation) },
     { icon: BadgeCheck, label: "Registration", value: registered ? business.registration_number || "Registered" : "Unregistered" },
-    { icon: Package, label: "Products or services", value: business.main_products_services, wide: true },
+    { icon: Package, label: "Products or services", value: business.main_products_services },
   ];
   const uploadedCount = documentTypes.filter((type) => documents.some((document) => document.document_type === type)).length;
 

@@ -76,7 +76,8 @@ def _trend_signals(monthly_history: list[dict]) -> tuple[list[dict], dict]:
                 severity = "high" if revenue_change <= Decimal("-0.15") else "medium"
                 signals.append(
                     {
-                        "category": "Profitability risk",
+                        # Same category as the monthly sales-growth check, so falling sales count once.
+                        "category": "Sales risk",
                         "severity": severity,
                         "metric": "revenue_change_pct",
                         "value": trends["revenue_change_pct"],

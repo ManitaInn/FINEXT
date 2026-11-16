@@ -1,5 +1,5 @@
 import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
-import { CalendarCheck, ChevronDown, Lock, LoaderCircle, Plus, Wrench, X } from "lucide-react";
+import { CalendarCheck, ChevronDown, ChevronLeft, ChevronRight, Clock, Landmark, Lock, LoaderCircle, Plus, ReceiptText, Wrench, X } from "lucide-react";
 
 import {
   api,
@@ -57,6 +57,14 @@ function nextMonthToClose(closes: MonthEndClose[]) {
   return next <= previousMonth() ? next : previousMonth();
 }
 
+function monthsBetween(from: string, to: string) {
+  const [fy, fm] = from.split("-").map(Number);
+  const [ty, tm] = to.split("-").map(Number);
+  return (ty - fy) * 12 + (tm - fm);
+}
+
+const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
 function monthName(period: string) {
   const date = new Date(`${period.slice(0, 7)}-01T00:00:00`);
   return Number.isNaN(date.getTime()) ? period : date.toLocaleDateString(undefined, { month: "long", year: "numeric" });
@@ -92,6 +100,7 @@ export default function MonthEndPage({ businessId, onOpenMonth }: MonthEndPagePr
   const [success, setSuccess] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [viewing, setViewing] = useState<MonthEndClose | null>(null);
+  const [timelineYear, setTimelineYear] = useState(() => Number(previousMonth().slice(0, 4)));
 
   useEffect(() => {
     let current = true;
@@ -100,7 +109,9 @@ export default function MonthEndPage({ businessId, onOpenMonth }: MonthEndPagePr
       .then((history) => {
         if (!current) return;
         setCloses(history);
-        setPeriod(nextMonthToClose(history));
+        const next = nextMonthToClose(history);
+        setPeriod(next);
+        setTimelineYear(Number(next.slice(0, 4)));
       })
       .catch((cause: unknown) => {
         if (current) setError(describeError(cause));
@@ -222,6 +233,17 @@ export default function MonthEndPage({ businessId, onOpenMonth }: MonthEndPagePr
   if (loading) return <LoadingState label="Loading month-end data" />;
 
   const alreadyClosed = closes.some((close) => close.period.slice(0, 7) === period);
+  const closedMonths = new Map(closes.map((close) => [close.period.slice(0, 7), close]));
+  const lastClosed = [...closedMonths.keys()].sort().at(-1) ?? null;
+  const lastFinished = previousMonth();
+  const thisMonth = monthKey(new Date());
+  const waiting = lastClosed ? Math.max(0, monthsBetween(lastClosed, lastFinished)) : null;
+  const status = !lastClosed
+    ? { tone: "info", label: "Not started", text: "Close your first month to lock its numbers." }
+    : waiting === 0
+      ? { tone: "good", label: "Up to date", text: `Every finished month is closed. ${monthName(thisMonth)} can be closed once it ends.` }
+      : { tone: "warning", label: `${waiting} ${waiting === 1 ? "month" : "months"} to close`, text: `${monthName(nextMonthToClose(closes))} is next. Months are closed in order.` };
+  const pickMonth = (key: string) => { setPeriod(key); setPreview(null); setPreviewRequest(null); };
   const extrasCount = accruals.length + prepaidReleases.length;
   const sortedCloses = [...closes].sort((a, b) => b.period.localeCompare(a.period));
   const previewGroups = preview ? [
@@ -246,6 +268,9 @@ export default function MonthEndPage({ businessId, onOpenMonth }: MonthEndPagePr
       lines: preview.loan_reclassifications.map((line) => ({ key: `l-${line.loan_id}`, label: line.lender, value: line.amount })),
     },
   ].filter((group) => group.lines.length) : [];
+  const addedCosts = preview
+    ? [...preview.depreciation, ...preview.accruals, ...preview.prepaid_releases].reduce((sum, line) => sum + Number(line.amount), 0)
+    : 0;
 
   function expenseRows(items: ExpenseDraft[], setter: Dispatch<SetStateAction<ExpenseDraft[]>>, noun: string) {
     return items.map((item) => (
@@ -267,6 +292,57 @@ export default function MonthEndPage({ businessId, onOpenMonth }: MonthEndPagePr
       />
       {error ? <Notice kind="error">{error}</Notice> : null}
       {success ? <Notice kind="success">{success}</Notice> : null}
+
+      <section className={`surface me-hero me-hero-${status.tone}`}>
+        <div className="me-hero-copy">
+          <span className="eyebrow">CLOSING STATUS</span>
+          <h2>{status.label}</h2>
+          <p>{status.text}</p>
+        </div>
+        <dl className="me-hero-stats">
+          <div><dt>Last closed</dt><dd>{lastClosed ? monthName(lastClosed) : "None yet"}</dd></div>
+          <div><dt>Months closed</dt><dd>{closes.length}</dd></div>
+          <div><dt>Next to close</dt><dd>{waiting === 0 ? "—" : monthName(nextMonthToClose(closes))}</dd></div>
+        </dl>
+      </section>
+
+      <section className="surface me-timeline">
+        <div className="me-timeline-head">
+          <h2>{timelineYear}</h2>
+          <div className="me-timeline-legend" aria-hidden="true">
+            <span><i className="me-dot me-dot-closed" />Closed</span>
+            <span><i className="me-dot me-dot-open" />To close</span>
+            <span><i className="me-dot me-dot-current" />In progress</span>
+          </div>
+          <div className="me-timeline-nav">
+            <button className="icon-button bordered-icon" type="button" aria-label="Previous year" onClick={() => setTimelineYear((year) => year - 1)}><ChevronLeft size={16} /></button>
+            <button className="icon-button bordered-icon" type="button" aria-label="Next year" disabled={timelineYear >= Number(thisMonth.slice(0, 4))} onClick={() => setTimelineYear((year) => year + 1)}><ChevronRight size={16} /></button>
+          </div>
+        </div>
+        <div className="me-months">
+          {SHORT_MONTHS.map((short, index) => {
+            const key = `${timelineYear}-${String(index + 1).padStart(2, "0")}`;
+            const closed = closedMonths.get(key);
+            const state = closed ? "closed" : key === thisMonth ? "current" : key > thisMonth ? "future" : "open";
+            const selected = !closed && key === period;
+            return (
+              <button
+                key={key}
+                type="button"
+                className={`me-month me-month-${state}${selected ? " me-month-selected" : ""}`}
+                disabled={state === "future" || state === "current"}
+                aria-pressed={selected}
+                onClick={() => (closed ? setViewing(closed) : pickMonth(key))}
+              >
+                <strong>{short}</strong>
+                <span>
+                  {state === "closed" ? <><Lock size={11} /> Closed</> : state === "current" ? "In progress" : state === "future" ? "—" : selected ? "Selected" : "To close"}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
 
       <div className="me-layout">
         <section className="surface me-flow">
@@ -357,6 +433,13 @@ export default function MonthEndPage({ businessId, onOpenMonth }: MonthEndPagePr
                   </div>
                 ))}
 
+                {addedCosts ? (
+                  <div className="me-review-total">
+                    <span>Added to {monthName(period)}'s costs</span>
+                    <strong>{amount(addedCosts)}</strong>
+                  </div>
+                ) : null}
+
                 <p className="me-lock-note"><Lock size={15} /> After closing, entries can't be added to or changed in {monthName(period)}.</p>
                 <div className="me-actions">
                   <button className="button button-secondary" type="button" disabled={busy} onClick={() => { setPreview(null); setPreviewRequest(null); }}>Back</button>
@@ -369,22 +452,15 @@ export default function MonthEndPage({ businessId, onOpenMonth }: MonthEndPagePr
           </div>
         </section>
 
-        <aside className="surface me-history">
-          <h2>Closed months</h2>
-          {sortedCloses.length ? (
-            <ul>
-              {sortedCloses.map((close) => (
-                <li key={close.period}>
-                  <button className="me-history-item" type="button" onClick={() => setViewing(close)}>
-                    <span>{monthName(close.period)}</span>
-                    <span className="me-locked"><Lock size={12} /> View</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p>No months closed yet. Your first close will appear here.</p>
-          )}
+        <aside className="surface me-guide">
+          <h2>What closing does</h2>
+          <ul>
+            <li><span className="me-guide-icon"><Wrench size={15} /></span><div><strong>{termText("Depreciation")}</strong><small>Worked out for each piece of equipment. Automatic.</small></div></li>
+            <li><span className="me-guide-icon"><Landmark size={15} /></span><div><strong>Loans due this year</strong><small>Moved to short-term loans. Automatic.</small></div></li>
+            <li><span className="me-guide-icon"><ReceiptText size={15} /></span><div><strong>Bills and prepayments</strong><small>Only if you add them in step 2.</small></div></li>
+            <li><span className="me-guide-icon"><Lock size={15} /></span><div><strong>Locks the month</strong><small>Its entries can't change, so statements stay final.</small></div></li>
+          </ul>
+          <p className="me-guide-note"><Clock size={14} /> Close each month soon after it ends. Click a closed month above to review it.</p>
         </aside>
       </div>
       {viewing ? (

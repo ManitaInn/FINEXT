@@ -1,0 +1,34 @@
+# Render Blueprint: hosts the API and the website so the whole team uses one shared backend.
+# Create both services with Render > New > Blueprint, pointing at this repository.
+# Secrets are never stored here: Render asks for the values marked `sync: false` on first deploy.
+services:
+  - type: web
+    name: finext-api
+    runtime: python
+    rootDir: backend
+    region: singapore          # closest Render region to Cambodia
+    plan: free                 # free plans sleep after 15 minutes idle; use "starter" to keep it awake
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.14.6          # same version the app is developed and tested on
+      - key: DATABASE_URL      # Supabase connection string (Session pooler), same as backend/.env
+        sync: false
+
+  - type: web
+    name: finext-web
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    envVars:
+      - key: NODE_VERSION
+        value: 24.18.0
+      - key: VITE_API_BASE_URL # the finext-api address, e.g. https://finext-api.onrender.com
+        sync: false
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
