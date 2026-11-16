@@ -5,7 +5,6 @@ import type { jsPDF } from "jspdf";
 import { api, clearGetCache, type ComparativeCashFlowCategory, type ComparativeStatementValues, type DecimalValue, type UUID } from "../lib/api";
 import { describeError } from "../lib/errors";
 import { takeJumpMonth } from "../lib/businessOptions";
-import { Term } from "../lib/wording";
 import LoadingState from "../components/LoadingState";
 import Notice from "../components/Notice";
 import PageHeading from "../components/PageHeading";
@@ -119,13 +118,14 @@ const SECTION_BEFORE: Record<string, string> = {
 // Shown in the summary checks instead (the footnote), not as a statement line.
 const HIDDEN_KEYS = new Set(["balance_check"]);
 
+// Statements always use the official accounting terms, whatever the plain-language setting.
 function statementRow(label: string, key: string, value: DecimalValue | null | undefined, currency: string) {
   const numeric = Number(value ?? 0);
   const kind = TOTAL_KEYS.has(key) ? " statement-row-total" : SUBTOTAL_KEYS.has(key) ? " statement-row-subtotal" : "";
   const tone = numeric === 0 ? " statement-row-zero" : numeric < 0 ? " statement-row-negative" : "";
   return (
     <div className={`statement-row${kind}${tone}`} key={key}>
-      <span><Term>{label}</Term></span>
+      <span>{label}</span>
       <strong>{money(value, currency)}</strong>
     </div>
   );
@@ -133,7 +133,7 @@ function statementRow(label: string, key: string, value: DecimalValue | null | u
 
 function rows(values: ComparativeStatementValues, definitions: StatementRow[], currency: string) {
   return definitions.filter(([, key]) => !HIDDEN_KEYS.has(key)).flatMap(([label, key]) => [
-    ...(SECTION_BEFORE[key] ? [<h4 className="statement-group" key={`group-${key}`}><Term>{SECTION_BEFORE[key]}</Term></h4>] : []),
+    ...(SECTION_BEFORE[key] ? [<h4 className="statement-group" key={`group-${key}`}>{SECTION_BEFORE[key]}</h4>] : []),
     statementRow(label, key, values[key], currency),
   ]);
 }

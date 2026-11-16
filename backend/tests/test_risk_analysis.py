@@ -235,7 +235,7 @@ def test_trend_signals_capture_persistence_and_severity_weighted_aggregation(mon
     assert trends["negative_operating_cash_flow_streak"] == 6
     assert trends["revenue_change_pct"] == D("-33.33")
     assert {signal["category"] for signal in signals} >= {
-        "Profitability risk",
+        "Sales risk",
         "Liquidity risk",
         "Working-capital risk",
         "Debt risk",
