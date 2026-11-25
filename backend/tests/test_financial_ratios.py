@@ -102,15 +102,13 @@ def test_ratio_framework_applies_maturity_schedule_and_own_history_stage():
         assert framework["comparison_primary"] == "Own history"
         assert ratios["gross_profit_margin"]["available"] is True
         assert ratios["gross_profit_margin"]["status"] == "green"
-        assert ratios["revenue_growth"]["value"] == Decimal("-40.00")
-        assert ratios["revenue_growth"]["comparison_type"] == "own_baseline"
-        assert ratios["revenue_growth"]["status"] == "red"
+        assert ratios["gross_profit_margin"]["comparison_type"] == "own_baseline"
         assert ratios["debt_to_equity_ratio"]["frequency"] == "Quarterly"
-        assert ratios["interest_coverage"]["available"] is True
         assert ratios["dscr"]["available"] is True
-        assert ratios["interest_coverage"]["period"] == "2025-07-01"
         assert ratios["dscr"]["period"] == "2025-07-01"
-        assert any(signal["metric"] == "revenue_growth" for signal in framework["signals"])
+        # Overlapping checks are no longer scored or shown.
+        for removed in ("ebitda_margin", "receivable_days", "revenue_growth", "interest_coverage", "debt_to_asset_ratio"):
+            assert removed not in ratios
     finally:
         db.close()
         Base.metadata.drop_all(bind=engine)
@@ -171,7 +169,7 @@ def test_ratio_framework_uses_reference_thresholds_during_early_months():
         assert framework["stage"] == "external_benchmark"
         assert ratios["current_ratio"]["available"] is True
         assert ratios["gross_profit_margin"]["available"] is False
-        assert ratios["interest_coverage"]["available"] is False
+        assert ratios["dscr"]["available"] is False
         assert ratios["debt_to_equity_ratio"]["comparison_type"] == "industry_reference"
     finally:
         db.close()

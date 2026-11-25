@@ -62,6 +62,20 @@ Run unit tests from this directory with `venv\\Scripts\\python.exe -m pytest` on
 
 All bookkeeping and account data is stored in Supabase (`DATABASE_URL`). The local `app.db` is a mirror that is refreshed from Supabase after changes. If Supabase is unreachable the app keeps working on the mirror and queues every change; when Supabase is back the queued changes are replayed through the same API validation, then the mirror is rebuilt. A change Supabase rejects stops the queue and is shown in the app to retry or discard. Creating an account or a business needs the connection. `python import_local_to_supabase.py` was the one-time copy of the older local-only records.
 
-## Risk dashboard
+## Financial Health
 
-The Risk Dashboard is fully rule-based. It shows the ratio framework (thresholds from the FINEXT Ratio and Health Manager), current threshold and persistence signals, and the AI Triggers sheet's early-warning rules (sales spike, overdue customers and suppliers, cash runway, profit not turning into cash, new loan while weak), each with a suggested action. Signals are severity-weighted by distinct category into a 0-100 heuristic score; that score is not a probability. The loan scenario endpoint compares a proposed payment with recent operating cash flow, but does not include pricing terms, fees, or lender criteria.
+Financial Health is fully rule-based: a checklist, not a prediction. Every check belongs to one of five areas (`app/services/health_areas.py`), and each area answers one everyday question.
+
+| Area | Question | Checks (yellow / red) |
+|---|---|---|
+| Profit | Is money left over? | Gross margin ≤ 28% / ≤ 23%; net margin ≤ 3% / ≤ 0%; running costs ≥ 30% / ≥ 35% of sales; a finished month with costs but no sales (red) |
+| Paying bills | Can the shop pay its bills? | Current ratio ≤ 1.20 / ≤ 1.00; cash covers < 1 / < 0.5 months of usual costs; operating cash flow negative 2 / 3+ months in a row |
+| Money tied up | Is money moving, not stuck? | Customer owing 30+ / 60+ days; supplier bill unpaid 45+ / 60+ days; inventory days ≥ 60 / ≥ 70 |
+| Borrowing | Are loans at a safe level? | Debt-to-equity ≥ 2.0 / ≥ 3.0; DSCR ≤ 1.25 / ≤ 1.00; debts larger than total assets (red) |
+| Sales trend | Are sales holding up? | Last 3 months vs the 3 before: −5% / −15% |
+
+Ratios use the latest finished month (debt ratios and DSCR quarterly). For the first six finished months they are compared with the FINEXT guide levels above; from month seven with the business's own average of the previous three periods (10% worse is yellow, 20% worse is red, but a ratio that is still green by the guide is at most yellow). The guide levels are FINEXT's own, not validated Cambodian benchmarks.
+
+**Score.** Only the worst check in each area counts: yellow 20, red 30 (capped at 100), so one problem never counts twice. Under 20 is Healthy, 20 or more is Needs Attention, and At Risk needs 60 or more and at least one red. A sudden jump in sales is shown as a "Record check" to review data entry and is never scored.
+
+**Borrowing tab.** "Owe too much?" uses the three Borrowing checks. Borrowing capacity also keeps loans under 40% (comfortable) / 50% (maximum) of total assets. The financing-readiness score starts at 100 and subtracts 12 for each red ratio, 6 for each yellow ratio and 25 when operating cash flow has been negative two or more months in a row. The loan scenario compares a proposed payment with recent operating cash flow; it does not include pricing terms, fees, or lender criteria, and none of this is a lending decision.

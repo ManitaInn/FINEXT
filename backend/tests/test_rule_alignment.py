@@ -298,10 +298,9 @@ def test_triggers_flag_short_cash_and_overdue_customers_and_suppliers(db):
     assert signals[9]["value"] == D("0.22")
     assert signals[8]["severity"] == "high" and signals[8]["value"] == 106  # bill unpaid 106 days
     assert signals[7]["severity"] == "medium" and signals[7]["value"] == 45  # sale unpaid 45 days
-    assert 10 not in signals  # the business made a loss, so this is not "profit without cash"
 
 
-def test_triggers_flag_profit_without_cash_sales_spike_and_new_loan_while_weak(db):
+def test_triggers_flag_sales_spike_and_no_longer_raise_dropped_checks(db):
     business = _ledger_business(db, "5000")
     for month in (5, 6, 7):
         record_journal_entry(
@@ -326,10 +325,11 @@ def test_triggers_flag_profit_without_cash_sales_spike_and_new_loan_while_weak(d
         s["trigger"]: s
         for s in build_trigger_signals(db, business.id, weak_dscr, today=date(2025, 8, 15))
     }
-    assert signals[10]["severity"] == "high"  # profitable, but cash fell May, June and July
     assert signals[2]["severity"] == "high"  # 2100 is more than double the 1000 average
     assert signals[2]["category"] == "Record check"
-    assert signals[14]["severity"] == "high" and "DSCR is 1.10x" in signals[14]["detected_pattern"]
+    # Dropped as overlapping: #10 profit without cash (cash-flow streak covers it) and
+    # #14 new loan while weak (the DSCR and cash-runway checks cover it).
+    assert 10 not in signals and 14 not in signals
 
 
 # --------------------------------------------------------------------------- found by the full-app check

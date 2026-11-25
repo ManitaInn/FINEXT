@@ -49,7 +49,8 @@ export default function DebtDetails({ debt }: { debt: DebtAssessment }) {
   const { over_indebtedness: status, borrowing, basis } = debt;
   const say = usePlainText();
   const plain = usePlainLanguage();
-  const reasons = [...new Set([...status.reasons, ...borrowing.reasons])];
+  // When every test passes, the borrowing reason already says so; don't repeat it.
+  const reasons = status.status === "healthy" ? borrowing.reasons : [...new Set([...status.reasons, ...borrowing.reasons])];
 
   return (
     <div className="debt-details">
@@ -68,7 +69,9 @@ export default function DebtDetails({ debt }: { debt: DebtAssessment }) {
         </ul>
       ) : null}
       <p className="loan-note">
-        {say(`Based on the latest ${basis.months_used} complete months: cash earnings (EBITDA) of ${money(basis.monthly_ebitda)} a month against ${money(basis.monthly_debt_service)} a month of scheduled loan repayments and interest; loans of ${money(basis.debt)} against assets of ${money(basis.total_assets)}. ${debt.note ?? ""}`)}
+        {basis.monthly_ebitda !== null
+          ? say(`Based on your last ${basis.months_used} complete months: about ${money(basis.monthly_ebitda)} a month earned from day-to-day running, and ${money(basis.monthly_debt_service)} a month paid on loans. A planning guide, not a lending decision.`)
+          : "A planning guide, not a lending decision."}
       </p>
     </div>
   );

@@ -11,7 +11,6 @@ from app.api import (
     financial_statements_routes,
     import_routes,
     month_end_routes,
-    policy_routes,
     risk_analysis_routes,
     sync_routes,
     transaction_routes,
@@ -52,7 +51,6 @@ app.include_router(risk_analysis_routes.router)
 app.include_router(import_routes.router)
 app.include_router(transaction_routes.router)
 app.include_router(month_end_routes.router)
-app.include_router(policy_routes.router)
 app.include_router(sync_routes.router)
 
 @app.get("/health")

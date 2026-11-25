@@ -1,10 +1,10 @@
-# FINEXT Platform Policy
+# FINEXT production-readiness checklist (internal)
 
-**Version:** 0.1  
-**Status:** Draft for operational review  
-**Prepared:** 2026-10-03
+**Prepared:** 2026-10-03 · **Updated:** 2026-11-25
 
-> This is a product-governance baseline, not a privacy notice, contract, or legal advice. It describes intended rules and identifies controls that must be completed before production deployment.
+> For the team, not for users. Users see the short Terms & disclaimer page in the app
+> (`frontend/src/pages/PlatformPolicyPage.tsx`). This file lists the rules FINEXT follows and
+> the controls that still have to be in place before a real public launch. It is not legal advice.
 
 ## Purpose and scope
 

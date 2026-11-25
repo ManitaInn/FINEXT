@@ -17,6 +17,7 @@ from app.schemas.auth import (
     UserOut,
 )
 from app.schemas.business import BusinessOut
+from app.password_policy import password_problems
 from app.security import (
     SESSION_DURATION,
     create_session_token,
@@ -76,6 +77,9 @@ def _login_response(db: Session, user: User, token: str) -> AuthResponse:
 @router.post("/signup", response_model=AuthResponse, status_code=201)
 def signup(payload: SignupRequest, db: Session = Depends(get_db)):
     email = str(payload.email).strip().lower()
+    problems = password_problems(payload.password, email)
+    if problems:
+        raise HTTPException(status_code=422, detail=" ".join(problems))
     if db.query(User).filter(User.email == email).first() is not None:
         raise HTTPException(status_code=409, detail="An account with this email already exists.")
 

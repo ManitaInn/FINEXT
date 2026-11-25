@@ -151,6 +151,12 @@ export interface OpeningPosition extends OpeningPositionCreate {
   business_id: UUID;
 }
 
+/** What saving an entry would record: each account and how much it goes up (+) or down (-). */
+export interface TransactionPreview {
+  amount: DecimalValue;
+  lines: { account: string; change: DecimalValue }[];
+}
+
 export interface TransactionCreate {
   transaction_date: string;
   transaction_type: TransactionType;
@@ -549,21 +555,6 @@ export interface RiskAnalysis {
   debt_assessment?: DebtAssessment;
 }
 
-export interface PlatformPolicySection {
-  title: string;
-  summary: string;
-  controls: string[];
-}
-
-export interface PlatformPolicy {
-  title: string;
-  version: string;
-  status: string;
-  prepared_on: string;
-  notice: string;
-  sections: PlatformPolicySection[];
-}
-
 export interface ImportPreview {
   headers: string[];
   suggested_mapping: Record<string, string>;
@@ -708,8 +699,6 @@ export const api = {
   discardSyncEntry: (entryId: number) =>
     request<SyncStatus>(`/sync/outbox/${entryId}/discard`, { method: "POST" }),
 
-  getPlatformPolicy: () => request<PlatformPolicy>("/platform-policy/"),
-
   signup: (payload: SignupPayload) => request<AuthResponse>("/auth/signup", jsonBody(payload)),
 
   login: (payload: { email: string; password: string }) =>
@@ -771,6 +760,11 @@ export const api = {
   getOpeningPosition: (businessId: UUID) =>
     request<OpeningPosition>(`/business/${encodeURIComponent(businessId)}/opening-position`),
 
+  previewTransaction: (businessId: UUID, payload: TransactionCreate) =>
+    request<TransactionPreview>(
+      `/business/${encodeURIComponent(businessId)}/transactions/preview`,
+      jsonBody(payload),
+    ),
   createTransaction: (businessId: UUID, payload: TransactionCreate) =>
     request<Transaction>(
       `/business/${encodeURIComponent(businessId)}/transactions`,

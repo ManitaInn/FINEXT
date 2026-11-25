@@ -112,6 +112,21 @@ def _open_item_remaining(db: Session, business_id, source: Transaction) -> Decim
     return source.amount - originally_paid - settled - credited
 
 
+@router.post("/{business_id}/transactions/preview")
+def preview_transaction(
+    business_id: UUID,
+    payload: TransactionCreate,
+    db: Session = Depends(get_db),
+    _business: Business = Depends(require_completed_setup),
+):
+    """What saving this entry would record, without saving it.
+
+    Runs exactly the same checks and posting rules as saving, then rolls everything back,
+    so the preview can never disagree with what is actually recorded.
+    """
+    return _post_transaction(business_id, payload, db, preview=True)
+
+
 @router.post("/{business_id}/transactions", response_model=TransactionOut, status_code=201)
 def create_transaction(
     business_id: UUID,
@@ -119,6 +134,10 @@ def create_transaction(
     db: Session = Depends(get_db),
     _business: Business = Depends(require_completed_setup),
 ):
+    return _post_transaction(business_id, payload, db)
+
+
+def _post_transaction(business_id: UUID, payload: TransactionCreate, db: Session, preview: bool = False):
     payload.loan_account = None
     latest_close = (
         db.query(MonthEndClose.period)
@@ -451,14 +470,21 @@ def create_transaction(
                     start_date=payload.transaction_date,
                 )
             )
+        effects = build_effects(payload, cogs)
         record_journal_entry(
             db,
             business_id,
             txn.transaction_date,
-            build_effects(payload, cogs),
+            effects,
             description=payload.description,
             transaction_id=txn.id,
         )
+        if preview:
+            db.rollback()  # nothing is saved
+            return {
+                "amount": payload.amount if payload.amount is not None else cogs,
+                "lines": [{"account": account.value, "change": delta} for account, delta in effects],
+            }
         db.commit()
     except AccountingEquationError as exc:
         db.rollback()

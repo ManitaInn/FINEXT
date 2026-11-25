@@ -15,6 +15,7 @@ from app.services.financial_ratios import (
     build_ratio_framework,
 )
 from app.services.monthly_history import get_monthly_history
+from app.services.health_areas import BORROWING, PAYING_BILLS, PROFIT, RECORD_CHECK, SALES_TREND
 
 ZERO = Decimal("0")
 ONE_HUNDRED = Decimal("100")
@@ -50,6 +51,16 @@ def _relative_change(current: Decimal, previous: Decimal) -> Decimal | None:
     return (current - previous) / previous
 
 
+def _negative_cash_flow_streak(monthly_history: list[dict]) -> int:
+    """How many of the latest finished months in a row had day-to-day cash going out."""
+    streak = 0
+    for month in reversed(monthly_history):
+        if _decimal(month.get("operating_cash_flow")) >= ZERO:
+            break
+        streak += 1
+    return streak
+
+
 def _trend_signals(monthly_history: list[dict]) -> tuple[list[dict], dict]:
     """Return explainable recent trends; no trend is inferred from a zero baseline."""
     signals = []
@@ -76,8 +87,7 @@ def _trend_signals(monthly_history: list[dict]) -> tuple[list[dict], dict]:
                 severity = "high" if revenue_change <= Decimal("-0.15") else "medium"
                 signals.append(
                     {
-                        # Same category as the monthly sales-growth check, so falling sales count once.
-                        "category": "Sales risk",
+                        "category": SALES_TREND,
                         "severity": severity,
                         "metric": "revenue_change_pct",
                         "value": trends["revenue_change_pct"],
@@ -91,56 +101,25 @@ def _trend_signals(monthly_history: list[dict]) -> tuple[list[dict], dict]:
                     }
                 )
 
+    # Reported for context only. Falling cash is covered by the cash-runway and cash-flow
+    # streak checks, and rising debt by the debt checks, so these are not raised as signals.
     if len(monthly_history) >= 4:
-        start = monthly_history[-4]
-        end = monthly_history[-1]
-        for field, key, label, medium_threshold, high_threshold in (
-            ("cash", "cash_change_pct", "Cash balance", Decimal("-0.05"), Decimal("-0.15")),
-            (
-                "accounts_payable",
-                "accounts_payable_change_pct",
-                "Accounts payable",
-                Decimal("0.10"),
-                Decimal("0.20"),
-            ),
-            ("debt", "debt_change_pct", "Debt", Decimal("0.10"), Decimal("0.20")),
+        start, end = monthly_history[-4], monthly_history[-1]
+        for field, key in (
+            ("cash", "cash_change_pct"),
+            ("accounts_payable", "accounts_payable_change_pct"),
+            ("debt", "debt_change_pct"),
         ):
             change = _relative_change(_decimal(end.get(field)), _decimal(start.get(field)))
-            if change is None:
-                continue
-            trends[key] = _round_money(change * ONE_HUNDRED)
-            is_adverse = change <= medium_threshold if field == "cash" else change >= medium_threshold
-            if is_adverse:
-                is_high = change <= high_threshold if field == "cash" else change >= high_threshold
-                signals.append(
-                    {
-                        "category": (
-                            "Liquidity risk" if field == "cash"
-                            else "Working-capital risk" if field == "accounts_payable"
-                            else "Debt risk"
-                        ),
-                        "severity": "high" if is_high else "medium",
-                        "metric": key,
-                        "value": trends[key],
-                        "threshold": _round_money(medium_threshold * ONE_HUNDRED),
-                        "detected_pattern": f"{label} {'declined' if field == 'cash' else 'increased'} over three months",
-                        "supporting_indicator": "Three-month balance trend",
-                        "explanation": (
-                            f"{label} changed by {trends[key]}% over the latest three-month interval."
-                        ),
-                    }
-                )
+            if change is not None:
+                trends[key] = _round_money(change * ONE_HUNDRED)
 
-    streak = 0
-    for month in reversed(monthly_history):
-        if _decimal(month.get("operating_cash_flow")) >= ZERO:
-            break
-        streak += 1
+    streak = _negative_cash_flow_streak(monthly_history)
     trends["negative_operating_cash_flow_streak"] = streak
     if streak >= 2:
         signals.append(
             {
-                "category": "Cash-flow risk",
+                "category": PAYING_BILLS,
                 "severity": "high" if streak >= 3 else "medium",
                 "metric": "negative_operating_cash_flow_streak",
                 "value": streak,
@@ -225,19 +204,21 @@ def build_loan_readiness_profile(
     score = 100
     key_factors = []
 
+    history = monthly_history if monthly_history is not None else get_monthly_history(db, business_id)
+
+    # The same checks as the Financial Health score: each red or yellow ratio, plus day-to-day
+    # cash going out two or more months in a row.
     for ratio in ratio_framework["ratios"]:
         if ratio["status"] == "red":
             score -= 12
-            key_factors.append(f"{ratio['label']} is below its action threshold")
+            key_factors.append(f"{ratio['label']} is in the red (act) zone")
         elif ratio["status"] == "yellow":
             score -= 6
             key_factors.append(f"{ratio['label']} needs monitoring")
-    if metrics["operating_cash_flow"] < ZERO:
+    streak = _negative_cash_flow_streak(history)
+    if streak >= 2:
         score -= 25
-        key_factors.append("Negative operating cash flow")
-    if metrics["working_capital"] < ZERO:
-        score -= 15
-        key_factors.append("Working capital below zero")
+        key_factors.append(f"Day-to-day cash went out {streak} months in a row")
 
     score = max(0, min(100, score))
 
@@ -251,7 +232,6 @@ def build_loan_readiness_profile(
         readiness_level = "Low"
         summary = "The recorded financial indicators suggest several areas to strengthen. This profile is not a lending decision."
 
-    history = monthly_history if monthly_history is not None else get_monthly_history(db, business_id)
     recent_months = history[-6:]
     monthly_cash_generation = None
     if len(recent_months) >= 3:
@@ -297,62 +277,44 @@ def build_risk_analysis(db, business_id) -> dict:
     )
     signals = list(ratio_framework["signals"])
 
-    if metrics["operating_cash_flow"] < ZERO:
-        cash_flow_severity_threshold = -metrics["revenue"] * Decimal("0.05")
-        signals.append(
-            {
-                "category": "Cash-flow risk",
-                "severity": (
-                    "high"
-                    if metrics["operating_cash_flow"] < cash_flow_severity_threshold
-                    else "medium"
-                ),
-                "metric": "operating_cash_flow",
-                "value": metrics["operating_cash_flow"],
-                "threshold": Decimal("0.00"),
-                "severity_threshold": cash_flow_severity_threshold,
-                "detected_pattern": "Operating cash flow is negative",
-                "supporting_indicator": "High severity below -5% of revenue",
-                "explanation": (
-                    "Operating cash flow is below zero, which may reduce the business's "
-                    "short-term flexibility. Severity is high when the deficit exceeds "
-                    "5% of revenue."
-                ),
-            }
-        )
-
-    if metrics["working_capital"] < ZERO:
-        signals.append(
-            {
-                "category": "Working-capital risk",
-                "severity": "high" if metrics["working_capital"] < Decimal("-100") else "medium",
-                "metric": "working_capital",
-                "value": metrics["working_capital"],
-                "threshold": Decimal("0.00"),
-                "detected_pattern": "Working capital is negative",
-                "supporting_indicator": "Working capital",
-                "explanation": "The business has insufficient short-term resources to support operations.",
-            }
-        )
-
     trend_signals, trends = _trend_signals(monthly_history)
     signals.extend(trend_signals)
     signals.extend(build_trigger_signals(db, business_id, ratio_framework))
 
-    debt_assessment = build_debt_assessment(db, business_id)
-    debt_status = debt_assessment["over_indebtedness"]
-    if debt_status["status"] in ("over_indebted", "approaching"):
+    latest = monthly_history[-1] if monthly_history else None
+    if latest is not None and _decimal(latest.get("revenue")) <= ZERO and _decimal(latest.get("net_income")) < ZERO:
+        # The profit percentages cannot be worked out without sales, so flag the month itself.
         signals.append(
             {
-                "category": "Debt risk",
-                "severity": "high" if debt_status["status"] == "over_indebted" else "medium",
-                "metric": "over_indebtedness",
-                "value": len(debt_status["reasons"]),
-                "threshold": 1,
-                "detected_pattern": debt_status["label"],
-                "supporting_indicator": "; ".join(debt_status["reasons"]),
-                "explanation": "Debt is checked against the ratio sheet's debt limits and whether assets still cover all debts.",
-                "suggested_action": "Avoid new borrowing, retain earnings and reduce drawings until the debt tests are back within range.",
+                "category": PROFIT,
+                "severity": "high",
+                "metric": "no_sales_last_month",
+                "value": _round_money(-_decimal(latest.get("net_income"))),
+                "threshold": ZERO,
+                "detected_pattern": f"No sales were recorded in {latest['month']}, but costs were",
+                "supporting_indicator": "Latest finished month: sales and costs",
+                "explanation": "Costs with no sales means the business lost money that month.",
+                "suggested_action": "Check that the month's sales were all recorded, then look at which costs can wait.",
+            }
+        )
+
+    debt_assessment = build_debt_assessment(db, business_id)
+    solvency = next(
+        (check for check in debt_assessment["over_indebtedness"].get("checks", []) if check["key"] == "solvency"),
+        None,
+    )
+    if solvency is not None and solvency["status"] == "red":
+        signals.append(
+            {
+                "category": BORROWING,
+                "severity": "high",
+                "metric": "solvency",
+                "value": solvency["value"],
+                "threshold": ZERO,
+                "detected_pattern": "Debts are larger than everything the business owns",
+                "supporting_indicator": "Owner's share (equity) at or below zero",
+                "explanation": "If everything were sold, it would not be enough to repay all debts.",
+                "suggested_action": "Avoid new borrowing, keep profits in the business and reduce drawings.",
             }
         )
 
@@ -362,7 +324,7 @@ def build_risk_analysis(db, business_id) -> dict:
     points_by_category = {}
     for signal in signals:
         category = signal["category"]
-        if category == "Record check":  # a data-entry prompt, not a financial risk
+        if category == RECORD_CHECK:  # a data-entry prompt, not a financial risk
             continue
         points_by_category[category] = max(
             points_by_category.get(category, 0),
@@ -370,8 +332,10 @@ def build_risk_analysis(db, business_id) -> dict:
         )
     risk_points = sum(points_by_category.values())
     overall_risk_score = min(100, risk_points * 10)
+    has_red = any(points == severity_points["high"] for points in points_by_category.values())
 
-    if risk_points >= 6:
+    # "At Risk" needs at least one red check: several yellows alone mean "Needs Attention".
+    if risk_points >= 6 and has_red:
         overall_health = "At Risk"
     elif risk_points >= 2:
         overall_health = "Needs Attention"
@@ -386,10 +350,10 @@ def build_risk_analysis(db, business_id) -> dict:
         "overall_health": overall_health,
         "overall_risk_score": overall_risk_score,
         "risk_aggregation": {
-            "method": "severity-weighted distinct risk categories",
+            "method": "worst check in each of the five areas: yellow 20, red 30",
             "points": risk_points,
             "category_points": points_by_category,
-            "thresholds": {"needs_attention": 2, "at_risk": 6},
+            "thresholds": {"needs_attention": 2, "at_risk": 6, "at_risk_requires_red": True},
         },
         "trends": trends,
         "risk_count": len(signals),

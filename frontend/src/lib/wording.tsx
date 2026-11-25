@@ -152,11 +152,6 @@ function lookup(official: string): PlainTerm | undefined {
   return TERMS[official.trim().toLowerCase()];
 }
 
-/** Plain name for an official term regardless of the switch (the glossary shows it as a tag). */
-export function plainNameFor(official: string): string | undefined {
-  return lookup(official)?.plain;
-}
-
 // Phrases inside sentences written by the server (risk signals, debt checks, loan readiness).
 // Longer phrases come first so "debt service coverage (DSCR)" wins over "DSCR".
 const PHRASES: [string, string][] = [

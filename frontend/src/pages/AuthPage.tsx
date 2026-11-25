@@ -1,9 +1,10 @@
 import { useState, type FormEvent } from "react";
-import { ArrowLeft, ArrowRight, Eye, EyeOff, LoaderCircle } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Eye, EyeOff, LoaderCircle, X } from "lucide-react";
 
 import { api, type AuthResponse, type BusinessCreate } from "../lib/api";
 import { INDUSTRIES, PROVINCES } from "../lib/businessOptions";
 import { describeError } from "../lib/errors";
+import { checkPassword } from "../lib/passwordPolicy";
 import Notice from "../components/Notice";
 
 interface AuthPageProps {
@@ -42,6 +43,8 @@ export default function AuthPage({ onAuthenticated, initialMode = "signup", onBa
   const [error, setError] = useState<string | null>(null);
 
   const isSignup = mode === "signup";
+  const passwordRules = checkPassword(password, email);
+  const passwordOk = passwordRules.every((rule) => rule.met);
 
   function updateBusiness(field: keyof BusinessForm, value: string | number) {
     setBusiness((current) => ({ ...current, [field]: value }) as BusinessForm);
@@ -61,6 +64,10 @@ export default function AuthPage({ onAuthenticated, initialMode = "signup", onBa
   function continueToBusinessDetails(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
+    if (!passwordOk) {
+      setError("Your password doesn't meet all the requirements yet. Check the list under the password field.");
+      return;
+    }
     if (password !== confirmPassword) {
       setError("Those passwords do not match. Check them and try again.");
       return;
@@ -134,7 +141,17 @@ export default function AuthPage({ onAuthenticated, initialMode = "signup", onBa
                 <p>Set up your login and owner contact information.</p>
               </div>
               <label className="field"><span>Email address</span><input autoComplete="email" required type="email" value={email} onChange={(event) => setEmail(event.target.value)} /></label>
-              <label className="field"><span>Password (at least 12 characters)</span><span className="password-input-wrap"><input autoComplete="new-password" minLength={12} maxLength={128} required type={showPassword ? "text" : "password"} value={password} onChange={(event) => setPassword(event.target.value)} /><button className="password-toggle" type="button" aria-label={showPassword ? "Hide password" : "Show password"} aria-pressed={showPassword} onClick={() => setShowPassword((visible) => !visible)}>{showPassword ? <EyeOff size={17} /> : <Eye size={17} />}</button></span></label>
+              <label className="field"><span>Password</span><span className="password-input-wrap"><input autoComplete="new-password" minLength={12} maxLength={128} required aria-describedby="password-rules" type={showPassword ? "text" : "password"} value={password} onChange={(event) => setPassword(event.target.value)} /><button className="password-toggle" type="button" aria-label={showPassword ? "Hide password" : "Show password"} aria-pressed={showPassword} onClick={() => setShowPassword((visible) => !visible)}>{showPassword ? <EyeOff size={17} /> : <Eye size={17} />}</button></span>
+                <ul id="password-rules" className="password-rules">
+                  {passwordRules.map((rule) => (
+                    <li key={rule.label} className={rule.met ? "met" : ""}>
+                      {rule.met ? <Check size={13} aria-hidden /> : <X size={13} aria-hidden />}
+                      <span>{rule.label}</span>
+                      <span className="sr-only">{rule.met ? " (done)" : " (not yet)"}</span>
+                    </li>
+                  ))}
+                </ul>
+              </label>
               <label className="field"><span>Confirm password</span><span className="password-input-wrap"><input autoComplete="new-password" minLength={12} maxLength={128} required type={showConfirmPassword ? "text" : "password"} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} /><button className="password-toggle" type="button" aria-label={showConfirmPassword ? "Hide confirm password" : "Show confirm password"} aria-pressed={showConfirmPassword} onClick={() => setShowConfirmPassword((visible) => !visible)}>{showConfirmPassword ? <EyeOff size={17} /> : <Eye size={17} />}</button></span></label>
               <label className="field"><span>Owner name</span><input autoComplete="name" maxLength={160} required value={business.owner_name} onChange={(event) => updateBusiness("owner_name", event.target.value)} /></label>
               <label className="field"><span>Owner contact (phone or email)</span><input autoComplete="tel" maxLength={160} required value={business.contact} onChange={(event) => updateBusiness("contact", event.target.value)} /></label>
