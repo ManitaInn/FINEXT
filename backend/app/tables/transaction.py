@@ -61,6 +61,7 @@ PARTIAL_PAYMENT_TYPES = {
     TransactionType.TRANSPORT,
     TransactionType.MARKETING,
     TransactionType.REPAIRS,
+    TransactionType.FEES_LICENCES,
     TransactionType.OTHER_COST,
     TransactionType.STOCK_MATERIALS,
     TransactionType.GOODS_FOR_RESALE,
