@@ -66,7 +66,7 @@ const LEGACY_TYPES = TRANSACTION_OPTIONS.filter((item) => !COMMON_ENTRY_TYPES.ha
 const PARTIAL_TYPES = new Set<TransactionType>(["sale", "operating_expense", "fixed_asset_purchase"]);
 const FINANCE_PARTIAL_TYPES = new Set<TransactionType>([
   "product_sale", "rent", "wages", "utilities", "transport", "marketing", "repairs",
-  "other_cost", "goods_for_resale", "equipment_purchase",
+  "fees_licences", "other_cost", "goods_for_resale", "equipment_purchase",
 ]);
 const RETURN_TYPES = new Set<TransactionType>(["sales_return"]);
 

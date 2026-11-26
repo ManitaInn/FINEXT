@@ -173,3 +173,42 @@ def test_preview_shows_what_saving_records_and_saves_nothing():
         db.close()
         Base.metadata.drop_all(bind=engine)
         engine.dispose()
+
+
+def test_every_expense_type_saves_paid_now_and_paid_later():
+    """Found by the realistic demo data: 'Fees & licences' crashed on save."""
+    from datetime import date
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from app.api.business_routes import save_opening_position
+    from app.api.transaction_routes import create_transaction
+    from app.database import Base
+    from app.schemas.business import OpeningPositionCreate
+    from app.schemas.transaction import TransactionCreate
+    from app.tables.business import Business
+    from app.tables.transaction import EXPENSE_TRANSACTION_ACCOUNTS, PARTIAL_PAYMENT_TYPES
+
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(bind=engine)
+    db = sessionmaker(bind=engine, autoflush=False, autocommit=False)()
+    try:
+        business = Business(business_name="Expense shop", owner_name="Owner", contact="expenses@example.com",
+                            business_type="Retail", location="Test", registration_status="unregistered",
+                            years_of_operation=1)
+        db.add(business)
+        db.commit()
+        save_opening_position(db, business.id, OpeningPositionCreate(entry_method="start_fresh", cash="5000", owners_equity="5000"))
+        for expense_type in [T.OPERATING_EXPENSE, *EXPENSE_TRANSACTION_ACCOUNTS]:
+            assert expense_type in PARTIAL_PAYMENT_TYPES, f"{expense_type.value} cannot be paid later"
+            extra = {"description": "test"} if expense_type == T.OTHER_COST else {}
+            create_transaction(business.id, TransactionCreate(transaction_date=date.today(), transaction_type=expense_type,
+                                                              amount="10", payment_method="cash", **extra), db, business)
+            create_transaction(business.id, TransactionCreate(transaction_date=date.today(), transaction_type=expense_type,
+                                                              amount="10", amount_paid="0", payment_method="cash",
+                                                              party_name="Supplier", **extra), db, business)
+    finally:
+        db.close()
+        Base.metadata.drop_all(bind=engine)
+        engine.dispose()
