@@ -26,19 +26,21 @@ const COMMON_PASSWORDS = new Set([
 export interface PasswordRule {
   label: string;
   met: boolean;
+  /** Core rules are always listed; the others are shown only when broken, as `label`. */
+  core: boolean;
 }
 
 export function checkPassword(password: string, email: string): PasswordRule[] {
   const localPart = email.split("@")[0].trim().toLowerCase();
   const lower = password.toLowerCase();
   return [
-    { label: `At least ${PASSWORD_MIN_LENGTH} characters`, met: password.length >= PASSWORD_MIN_LENGTH },
-    { label: "An uppercase letter", met: /\p{Lu}/u.test(password) },
-    { label: "A lowercase letter", met: /\p{Ll}/u.test(password) },
-    { label: "A number", met: /\p{Nd}/u.test(password) },
-    { label: "A symbol, such as ! @ # or -", met: /[^\p{L}\p{N}\s]/u.test(password) },
-    { label: "No space at the start or end", met: password === password.trim() },
-    { label: "Doesn't contain your email address", met: localPart.length < 3 || !lower.includes(localPart) },
-    { label: "Not a common password", met: !COMMON_PASSWORDS.has(lower) },
+    { core: true, label: `${PASSWORD_MIN_LENGTH}+ characters`, met: password.length >= PASSWORD_MIN_LENGTH },
+    { core: true, label: "an uppercase letter", met: /\p{Lu}/u.test(password) },
+    { core: true, label: "a lowercase letter", met: /\p{Ll}/u.test(password) },
+    { core: true, label: "a number", met: /\p{Nd}/u.test(password) },
+    { core: true, label: "a symbol (! @ # -)", met: /[^\p{L}\p{N}\s]/u.test(password) },
+    { core: false, label: "Can't start or end with a space", met: password === password.trim() },
+    { core: false, label: "Can't contain your email address", met: localPart.length < 3 || !lower.includes(localPart) },
+    { core: false, label: "Too common: choose something harder to guess", met: !COMMON_PASSWORDS.has(lower) },
   ];
 }

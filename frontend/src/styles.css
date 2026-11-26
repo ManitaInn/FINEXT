@@ -119,10 +119,13 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .password-toggle { position: absolute; top: 50%; right: 7px; display: grid; width: 28px; height: 28px; place-items: center; padding: 0; border: 0; border-radius: 5px; color: var(--muted); background: transparent; cursor: pointer; transform: translateY(-50%); }
 .password-toggle:hover { color: var(--ink); background: #EAF4FE; }
 .password-toggle:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
-.password-rules { display: grid; gap: 2px; margin: 6px 0 0; padding: 0; list-style: none; color: var(--muted); font-size: 11px; font-weight: 400; }
-.password-rules li { display: flex; align-items: center; gap: 5px; }
-.password-rules li.met { color: #1B7F3B; }
-.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.password-meter { --meter: var(--danger); display: grid; gap: 5px; margin-top: 7px; }
+.password-meter-fair { --meter: #B87400; }
+.password-meter-strong { --meter: #1B7F3B; }
+.password-meter-bar { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+.password-meter-bar i { height: 4px; border-radius: 2px; background: var(--line); opacity: .55; }
+.password-meter-bar i.on { background: var(--meter); opacity: 1; }
+.password-meter small { display: inline-flex; align-items: center; gap: 4px; color: var(--meter); font-size: 12px; font-weight: 500; line-height: 1.4; }
 .field-wide { grid-column: 1 / -1; }
 .amount-input { display: flex; min-height: 39px; align-items: center; overflow: hidden; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
 .amount-input > span { padding: 0 10px; color: var(--muted); font-family: var(--numeric-font); font-size: 12px; }
