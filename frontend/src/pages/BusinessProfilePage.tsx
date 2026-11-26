@@ -447,7 +447,7 @@ export default function BusinessProfilePage({ business, email, onBusinessUpdated
             <div className="bp-account-actions">
               <button className="button button-secondary" type="button" onClick={onViewPolicy}>
                 <ShieldCheck size={16} />
-                Platform policy
+                Terms & disclaimer
               </button>
               <button className="button button-secondary bp-logout" disabled={busy} type="button" onClick={logout}>
                 {busy ? <LoaderCircle size={16} className="spin" /> : <LogOut size={16} />}

@@ -7,4 +7,3 @@ export { default as StatementsPage } from "./StatementsPage";
 export { default as MonthEndPage } from "./MonthEndPage";
 export { default as RiskDashboardPage } from "./RiskDashboardPage";
 export { default as PlatformPolicyPage } from "./PlatformPolicyPage";
-export { default as GlossaryPage } from "./GlossaryPage";

@@ -27,26 +27,22 @@ function ratioStatusLabel(status: FinancialRatio["status"]): string {
   return "Not yet available";
 }
 
-const SIGNAL_UNITS: Record<string, { unit: "days" | "months" | "%" | "count" | "times"; caption?: string }> = {
+const SIGNAL_UNITS: Record<string, { unit: "days" | "months" | "%" | "count" | "times" | "money"; caption?: string }> = {
   customer_days_overdue: { unit: "days", caption: "oldest unpaid sale" },
   supplier_days_unpaid: { unit: "days", caption: "oldest unpaid bill" },
   cash_runway_months: { unit: "months", caption: "of expenses covered by cash" },
   negative_operating_cash_flow_streak: { unit: "months", caption: "of negative cash flow in a row" },
-  profitable_months_with_falling_cash: { unit: "months", caption: "of falling cash despite profit" },
   revenue_vs_3_month_average: { unit: "%", caption: "above the 3-month average" },
-  over_indebtedness: { unit: "count", caption: "debt tests out of range" },
+  revenue_change_pct: { unit: "%", caption: "sales change vs. the 3 months before" },
   current_ratio: { unit: "times", caption: "short-term items vs. bills due" },
   debt_to_equity_ratio: { unit: "times", caption: "loans vs. owner money" },
-  interest_coverage: { unit: "times", caption: "profit vs. interest" },
   dscr: { unit: "times", caption: "earnings vs. loan payments" },
+  no_sales_last_month: { unit: "money", caption: "lost that month" },
+  solvency: { unit: "money", caption: "owner's share" },
   gross_profit_margin: { unit: "%", caption: "of sales left after goods" },
   net_profit_margin: { unit: "%", caption: "of sales kept as profit" },
-  ebitda_margin: { unit: "%", caption: "of sales from day-to-day running" },
   operating_expense_ratio: { unit: "%", caption: "of sales spent on running costs" },
-  revenue_growth: { unit: "%", caption: "sales change vs. last month" },
-  debt_to_asset_ratio: { unit: "%", caption: "of assets paid for with loans" },
   inventory_days: { unit: "days", caption: "for stock to sell" },
-  receivable_days: { unit: "days", caption: "for customers to pay" },
 };
 
 function signalValue(metric: string, value: string | number): string {
@@ -136,6 +132,45 @@ function TodoItem({ signal }: { signal: RiskSignal }) {
 
 type ExploreTab = "trends" | "ratios" | "borrowing" | "method";
 
+/**
+ * The five Financial Health areas (backend: app/services/health_areas.py). Each answers one
+ * everyday question; the score counts only the worst check in each area.
+ */
+const HEALTH_AREAS = [
+  {
+    area: "Profit",
+    question: "Is money left over?",
+    fine: "Costs are covered with money to spare",
+    checks: "Profit after paying for goods (yellow at 28% or less, red at 23% or less), profit after all costs (yellow at 3% or less, red at 0% or less), and running costs (yellow at 30% of sales or more, red at 35% or more). A finished month with costs but no sales is red.",
+  },
+  {
+    area: "Paying bills",
+    question: "Can the shop pay its bills?",
+    fine: "Enough coming in for what is due",
+    checks: "Money coming in soon for every $1 due within a year (yellow at 1.20 or less, red at 1.00 or less), months of cash left (yellow under 1, red under half a month), and day-to-day cash going out 2 months in a row (red at 3).",
+  },
+  {
+    area: "Money tied up",
+    question: "Is money moving, not stuck?",
+    fine: "Customers, bills and stock are on time",
+    checks: "Customers owing for 30+ days (red at 60), supplier bills unpaid for 45+ days (red at 60), and stock taking 60+ days to sell (red at 70).",
+  },
+  {
+    area: "Borrowing",
+    question: "Are loans at a safe level?",
+    fine: "Loans are within safe limits",
+    checks: "Loans for every $1 of the owner's money (yellow at 2, red at 3), and whether earnings cover loan payments (yellow at 1.25 times or less, red at 1.00). Debts larger than everything the business owns are red.",
+  },
+  {
+    area: "Sales trend",
+    question: "Are sales holding up?",
+    fine: "Sales are steady or growing",
+    checks: "Sales in the last 3 months compared with the 3 before (yellow at 5% down, red at 15% down).",
+  },
+] as const;
+
+const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
 const fixed = (value: number, digits = 2) => value.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits });
 
 /** One everyday sentence saying what a ratio's value means for the business. */
@@ -143,14 +178,9 @@ const PLAIN_RATIO: Record<string, (value: number) => string> = {
   current_ratio: (v) => `You have $${fixed(v)} for every $1 of bills due within a year.`,
   gross_profit_margin: (v) => `You keep $${fixed(v)} of every $100 of sales after paying for the goods.`,
   net_profit_margin: (v) => `$${fixed(v)} of every $100 of sales is left as profit.`,
-  ebitda_margin: (v) => `$${fixed(v)} of every $100 of sales is profit from day-to-day running.`,
   inventory_days: (v) => `Stock takes about ${fixed(v, 0)} days to sell.`,
-  receivable_days: (v) => `Customers take about ${fixed(v, 0)} days to pay you.`,
-  revenue_growth: (v) => (v >= 0 ? `Sales went up ${fixed(v, 1)}% compared with the month before.` : `Sales went down ${fixed(Math.abs(v), 1)}% compared with the month before.`),
   operating_expense_ratio: (v) => `$${fixed(v)} of every $100 of sales goes on running costs.`,
   debt_to_equity_ratio: (v) => `You have $${fixed(v)} of loans for every $1 of the owner's money in the business.`,
-  interest_coverage: (v) => `Profit covers loan interest ${fixed(v, 1)} times over.`,
-  debt_to_asset_ratio: (v) => `$${fixed(v)} of every $100 you own is paid for with loans.`,
   dscr: (v) => `Earnings cover loan payments ${fixed(v, 1)} times over.`,
 };
 
@@ -526,35 +556,24 @@ export default function RiskDashboardPage({ businessId }: RiskDashboardPageProps
     }
   }
 
-  // The summary answers four everyday questions instead of showing ratios.
+  // The summary answers the five questions, each from the same checks as the to-do list.
   const questions = useMemo(() => {
     if (!data) return [];
-    const { net_profit_margin, current_ratio } = data.metrics;
-    const margin = Number(net_profit_margin);
-    const ratio = current_ratio === null ? null : Number(current_ratio);
-    const overdue = data.signals.find((signal) => signal.metric === "customer_days_overdue");
-    const debt = data.debt_assessment?.over_indebtedness.status;
-    return [
-      margin > 0
-        ? { tone: "good", question: "Making a profit?", answer: "Yes", detail: `You keep $${fixed(margin)} of every $100 of sales` }
-        : { tone: "danger", question: "Making a profit?", answer: "No", detail: "Costs are higher than sales" },
-      ratio === null
-        ? { tone: "good", question: "Can you pay your bills?", answer: "Yes", detail: "No bills due right now" }
-        : ratio >= 1.2
-          ? { tone: "good", question: "Can you pay your bills?", answer: "Yes", detail: `$${fixed(ratio)} for every $1 due within a year` }
-          : ratio >= 1
-            ? { tone: "warning", question: "Can you pay your bills?", answer: "Only just", detail: `$${fixed(ratio)} for every $1 due within a year` }
-            : { tone: "danger", question: "Can you pay your bills?", answer: "Not yet", detail: `Only $${fixed(ratio)} for every $1 due within a year` },
-      overdue
-        ? { tone: overdue.severity === "high" ? "danger" : "warning", question: "Are customers paying on time?", answer: "Some are late", detail: plural(overdue.detected_pattern).split(/;\s*/).slice(1).join(" ") || plural(overdue.detected_pattern) }
-        : { tone: "good", question: "Are customers paying on time?", answer: "Yes", detail: "No customer is more than 30 days late" },
-      debt === "over_indebted"
-        ? { tone: "danger", question: "Owe too much?", answer: "Yes", detail: "Debt is past the safe limits" }
-        : debt === "approaching"
-          ? { tone: "warning", question: "Owe too much?", answer: "Getting close", detail: "Debt is near the safe limits" }
-          : { tone: "good", question: "Owe too much?", answer: "No", detail: debt === "no_debt" ? "No loans recorded" : "Loans are within safe limits" },
-    ];
-  }, [data]);
+    const rank = { high: 2, medium: 1, low: 0 };
+    return HEALTH_AREAS.map((item) => {
+      const worst = data.signals
+        .filter((signal) => signal.category === item.area)
+        .sort((a, b) => rank[b.severity] - rank[a.severity])[0];
+      if (!worst) {
+        const noLoans = item.area === "Borrowing" && data.debt_assessment?.over_indebtedness.status === "no_debt";
+        return { tone: "good", question: item.question, answer: "Yes", detail: noLoans ? "No loans recorded" : item.fine };
+      }
+      const detail = capitalize(say(plural(worst.detected_pattern)).split(/;\s*/)[0]);
+      return worst.severity === "high"
+        ? { tone: "danger", question: item.question, answer: "No", detail }
+        : { tone: "warning", question: item.question, answer: "Watch", detail };
+    });
+  }, [data, say]);
 
   const riskCategories = useMemo(
     () => Object.entries(data?.risk_aggregation.category_points ?? {}).sort((a, b) => b[1] - a[1]),
@@ -741,7 +760,7 @@ export default function RiskDashboardPage({ businessId }: RiskDashboardPageProps
                       <small>
                         {plain
                           ? `Based on ${data.ratio_framework.completed_months} complete ${data.ratio_framework.completed_months === 1 ? "month" : "months"} since you started. Healthy levels come from the FINEXT guide, not official Cambodian figures. After six months, each check is also compared with your own usual level.`
-                          : say(`${data.ratio_framework.completed_months} complete month(s) since setup. Thresholds come from the FINEXT guide, not validated Cambodia-specific benchmarks.${!data.ratio_framework.quarterly_review_available ? " Quarterly ratios appear after three complete months." : ""} Interest coverage uses quarterly EBIT ÷ interest expense; DSCR uses quarterly EBITDA ÷ scheduled principal plus interest.`)}
+                          : say(`${data.ratio_framework.completed_months} complete month(s) since setup. Thresholds come from the FINEXT guide, not validated Cambodia-specific benchmarks.${!data.ratio_framework.quarterly_review_available ? " Quarterly ratios appear after three complete months." : ""} DSCR uses quarterly EBITDA ÷ scheduled principal plus interest.`)}
                       </small>
                     </details>
                   </>
@@ -869,35 +888,25 @@ export default function RiskDashboardPage({ businessId }: RiskDashboardPageProps
                     <div className="risk-score-build-scale" aria-hidden="true">
                       <span style={{ left: "0%" }}>0</span>
                       <span style={{ left: "20%" }}>20 · Needs attention</span>
-                      <span style={{ left: "60%" }}>60 · At risk</span>
+                      <span style={{ left: "60%" }}>60 + a red · At risk</span>
                       <span style={{ left: "100%" }}>100</span>
                     </div>
                   </div>
                 ) : null}
                 <div className="risk-rule-list">
+                  {HEALTH_AREAS.map((group) => (
+                    <div className="risk-rule-item" key={group.question}>
+                      <strong>{group.question}</strong>
+                      <span>{group.checks}</span>
+                    </div>
+                  ))}
                   <div className="risk-rule-item">
-                    <strong><Term>Ratio review cadence</Term></strong>
-                    <span>{say('Current ratio and profitability/efficiency ratios are reviewed monthly. Debt ratios and quarterly coverage are reviewed on a quarterly basis after their history requirements are met.')}</span>
+                    <strong>How the score adds up</strong>
+                    <span>Each check is green, yellow or red, and belongs to one of the five questions above. For each question only its worst check counts: yellow adds 20 points, red adds 30, so the same problem never counts twice. Under 20 is Healthy. 20 or more is Needs Attention. At Risk needs 60 or more and at least one red, so yellows alone never make it At Risk. It is a checklist, not a prediction.</span>
                   </div>
                   <div className="risk-rule-item">
-                    <strong><Term>Cash flow</Term></strong>
-                    <span>{say('Operating cash flow below zero')}</span>
-                  </div>
-                  <div className="risk-rule-item">
-                    <strong><Term>Comparison stage</Term></strong>
-                    <span>{say('Use the guide thresholds during the first six complete months; from month seven, compare with the business’s own prior periods first and retain guide values as secondary context.')}</span>
-                  </div>
-                  <div className="risk-rule-item">
-                    <strong><Term>Working capital</Term></strong>
-                    <span>{say('Working capital below zero')}</span>
-                  </div>
-                  <div className="risk-rule-item">
-                    <strong><Term>Persistent trends</Term></strong>
-                    <span>{say('Revenue, cash, payables, debt, and negative operating cash flow are compared across available completed months.')}</span>
-                  </div>
-                  <div className="risk-rule-item">
-                    <strong><Term>How the score adds up</Term></strong>
-                    <span>{say('Each risk category adds up to 30 points: urgent +30, watch +20, minor +10. Only the strongest signal in each category counts, and data-entry checks add nothing. 20 or more means Needs attention; 60 or more means At risk. It is a rule-based score, not a probability.')}</span>
+                    <strong>What counts as normal</strong>
+                    <span>For the first six complete months, checks use FINEXT's guide levels. After that, each check is compared with the business's own recent months.</span>
                   </div>
                 </div>
                 </>

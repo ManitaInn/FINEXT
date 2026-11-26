@@ -2,6 +2,7 @@ from calendar import monthrange
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 
+from app.services.health_areas import BORROWING, MONEY_TIED_UP, PAYING_BILLS, PROFIT
 from app.tables.account_balance import AccountName
 from app.tables.journal_entry import JournalEntry, JournalLine
 from app.tables.loan import LoanRecord
@@ -53,6 +54,9 @@ CURRENT_LIABILITY_ACCOUNTS = {
     AccountName.SHORT_TERM_BORROWINGS,
 }
 
+# The checks shown and scored on Financial Health. Other ratios (EBITDA margin, receivable
+# days, monthly revenue growth, interest coverage, debt-to-asset) are still calculated for
+# statements and debt capacity, but are not scored: they repeat what these checks measure.
 RATIO_DEFINITIONS = (
     {
         "key": "current_ratio",
@@ -88,17 +92,6 @@ RATIO_DEFINITIONS = (
         "direction": "higher",
     },
     {
-        "key": "ebitda_margin",
-        "label": "EBITDA margin",
-        "unit": "%",
-        "frequency": "Monthly",
-        "minimum_months": 1,
-        "benchmark": Decimal("10.0"),
-        "yellow": Decimal("5.0"),
-        "red": ZERO,
-        "direction": "higher",
-    },
-    {
         "key": "inventory_days",
         "label": "Inventory days",
         "unit": "days",
@@ -108,28 +101,6 @@ RATIO_DEFINITIONS = (
         "yellow": Decimal("60.0"),
         "red": Decimal("70.0"),
         "direction": "lower",
-    },
-    {
-        "key": "receivable_days",
-        "label": "Receivable days",
-        "unit": "days",
-        "frequency": "Monthly",
-        "minimum_months": 1,
-        "benchmark": Decimal("30.0"),
-        "yellow": Decimal("45.0"),
-        "red": Decimal("60.0"),
-        "direction": "lower",
-    },
-    {
-        "key": "revenue_growth",
-        "label": "Revenue growth",
-        "unit": "%",
-        "frequency": "Monthly",
-        "minimum_months": 2,
-        "benchmark": Decimal("3.0"),
-        "yellow": Decimal("-10.0"),
-        "red": Decimal("-25.0"),
-        "direction": "higher",
     },
     {
         "key": "operating_expense_ratio",
@@ -154,28 +125,6 @@ RATIO_DEFINITIONS = (
         "direction": "lower",
     },
     {
-        "key": "interest_coverage",
-        "label": "Interest coverage",
-        "unit": "x",
-        "frequency": "Quarterly",
-        "minimum_months": 3,
-        "benchmark": Decimal("5.00"),
-        "yellow": Decimal("3.00"),
-        "red": Decimal("1.50"),
-        "direction": "higher",
-    },
-    {
-        "key": "debt_to_asset_ratio",
-        "label": "Debt-to-asset",
-        "unit": "%",
-        "frequency": "Quarterly",
-        "minimum_months": 0,
-        "benchmark": Decimal("40.0"),
-        "yellow": Decimal("50.0"),
-        "red": Decimal("70.0"),
-        "direction": "lower",
-    },
-    {
         "key": "dscr",
         "label": "Debt service coverage (DSCR)",
         "unit": "x",
@@ -187,6 +136,18 @@ RATIO_DEFINITIONS = (
         "direction": "higher",
     },
 )
+
+
+# Which Financial Health area each scored ratio belongs to.
+RATIO_AREAS = {
+    "current_ratio": PAYING_BILLS,
+    "gross_profit_margin": PROFIT,
+    "net_profit_margin": PROFIT,
+    "operating_expense_ratio": PROFIT,
+    "inventory_days": MONEY_TIED_UP,
+    "debt_to_equity_ratio": BORROWING,
+    "dscr": BORROWING,
+}
 
 
 def _decimal(value) -> Decimal:
@@ -608,16 +569,12 @@ def build_ratio_framework(db, business_id, today: date | None = None) -> dict:
         quarterly = definition["frequency"] == "Quarterly"
         if completed_months < required:
             value, period_date, available = None, None, False
-        elif quarterly and key in {"interest_coverage", "dscr"}:
+        elif quarterly and key == "dscr":
             value, period_date = _primary_value(key, onboarding, periods, quarters)
             available = completed_months >= 3 and value is not None
         else:
             value, period_date = _primary_value(key, onboarding, periods, quarters)
             available = value is not None
-
-        if key == "revenue_growth" and len(periods) < 2:
-            available = False
-            value = None
 
         series = []
         if quarterly:
@@ -673,17 +630,7 @@ def build_ratio_framework(db, business_id, today: date | None = None) -> dict:
         if available and value is not None and status in {"yellow", "red"}:
             signals.append(
                 {
-                    "category": (
-                        "Liquidity risk"
-                        if key == "current_ratio"
-                        else "Debt risk"
-                        if key in {"debt_to_equity_ratio", "debt_to_asset_ratio", "interest_coverage", "dscr"}
-                        else "Profitability risk"
-                        if key in {"gross_profit_margin", "net_profit_margin", "ebitda_margin"}
-                        else "Sales risk"
-                        if key == "revenue_growth"
-                        else "Efficiency risk"
-                    ),
+                    "category": RATIO_AREAS[key],
                     "severity": "high" if status == "red" else "medium",
                     "metric": key,
                     "value": value,

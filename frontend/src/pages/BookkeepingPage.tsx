@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronUp, EllipsisVertical, LoaderCircle, ReceiptText, RotateCcw } from "lucide-react";
 
-import { api, type LoanRecord, type PaymentMethod, type Transaction, type TransactionCreate, type TransactionType, type UUID } from "../lib/api";
+import { api, type LoanRecord, type PaymentMethod, type Transaction, type TransactionCreate, type TransactionPreview, type TransactionType, type UUID } from "../lib/api";
+import { accountLabel } from "../lib/accounts";
 import { describeError } from "../lib/errors";
 import { takeJumpMonth } from "../lib/businessOptions";
 import { askAmount, askConfirm } from "../components/Dialog";
@@ -159,6 +160,7 @@ export default function BookkeepingPage({ businessId }: BookkeepingPageProps) {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [preview, setPreview] = useState<TransactionPreview | null>(null);
 
   useEffect(() => {
     let current = true;
@@ -271,11 +273,7 @@ export default function BookkeepingPage({ businessId }: BookkeepingPageProps) {
     setDisplayMonth(`${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, "0")}`);
   }
 
-  async function submitTransaction(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setBusy(true);
-    setError(null);
-    setSuccess(null);
+  function buildPayload(): TransactionCreate {
     const payload: TransactionCreate = {
       transaction_date: transactionDate,
       transaction_type: transactionType,
@@ -298,6 +296,29 @@ export default function BookkeepingPage({ businessId }: BookkeepingPageProps) {
     }
     if (transactionType === "loan_repayment" && interestAmount !== "") payload.interest_amount = interestAmount;
     if (transactionType === "loan_repayment" && loanId !== "") payload.loan_id = Number(loanId);
+    return payload;
+  }
+
+  // "This will record…": ask the server what saving would post, using the same rules as saving.
+  const payloadKey = JSON.stringify(buildPayload());
+  useEffect(() => {
+    setPreview(null);
+    if (!(Number(amount) > 0)) return;
+    let current = true;
+    const timer = window.setTimeout(() => {
+      api.previewTransaction(businessId, JSON.parse(payloadKey) as TransactionCreate)
+        .then((result) => { if (current) setPreview(result); })
+        .catch(() => { if (current) setPreview(null); }); // incomplete form: just show nothing yet
+    }, 450);
+    return () => { current = false; window.clearTimeout(timer); };
+  }, [businessId, payloadKey, refreshKey]);
+
+  async function submitTransaction(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    setSuccess(null);
+    const payload = buildPayload();
     try {
       await api.createTransaction(businessId, payload);
       setSuccess("Transaction recorded and balances updated.");
@@ -558,6 +579,22 @@ export default function BookkeepingPage({ businessId }: BookkeepingPageProps) {
                         : <span>{entryTab === "in" ? "received by" : "paid by"} {methodLabel(paymentMethod)}</span>}
                 <span>{new Date(`${transactionDate}T00:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}</span>
               </p>
+              {preview?.lines.length ? (
+                <div className="be-preview" aria-live="polite">
+                  <span className="be-preview-title">This will record</span>
+                  <ul>
+                    {preview.lines.map((line) => {
+                      const change = Number(line.change);
+                      return (
+                        <li key={line.account}>
+                          <span>{termText(accountLabel(line.account))}</span>
+                          <b className={change < 0 ? "be-preview-down" : "be-preview-up"}>{change < 0 ? "−" : "+"}${showAmount(Math.abs(change))}</b>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              ) : null}
               <button className="entry-submit" type="submit" disabled={busy}>{busy ? <LoaderCircle size={18} className="spin" /> : <ReceiptText size={18} />} Save entry</button>
               <p className="entry-form-footnote">Every entry updates your balances and statements.</p>
             </div>

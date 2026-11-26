@@ -41,7 +41,7 @@ const NAV_ITEMS: { key: PageKey; label: string; icon: typeof LayoutDashboard; gr
   { key: "bookkeeping", label: "Bookkeeping", icon: ReceiptText, group: "workspace" },
   { key: "statements", label: "Statements", icon: FileText, group: "workspace" },
   { key: "month-end", label: "Month-end close", icon: CalendarCheck, group: "workspace" },
-  { key: "risk", label: "Risk dashboard", icon: ShieldAlert, group: "workspace" },
+  { key: "risk", label: "Financial Health", icon: ShieldAlert, group: "workspace" },
   { key: "opening", label: "Starting balances", icon: Wallet, group: "setup" },
   { key: "profile", label: "Business profile", icon: Building2, group: "setup" },
 ];

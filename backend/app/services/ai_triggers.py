@@ -1,15 +1,16 @@
 """AI financial manager triggers that are not plain ratio thresholds.
 
 Implements the AI Triggers sheet rows that the ratio framework cannot cover:
-  #2  Sales spike                  #9  Cash running short
-  #7  Slow-paying customers (aging) #10 Profit not turning into cash
-  #8  Overdue supplier bills        #14 New loan while weak
-Ratio-based triggers (#1, #3-#6, #11-#13) come from the ratio framework signals.
+  #2  Sales spike (a data-entry check, not scored)   #8  Overdue supplier bills
+  #7  Slow-paying customers (aging)                  #9  Cash running short
+Ratio-based triggers come from the ratio framework signals. #10 (profit not turning into
+cash) and #14 (new loan while weak) were dropped: the cash-flow streak and the debt checks
+already cover them.
 
 No payment terms are captured on credit sales or bills, so an open item is
 treated as due on its transaction date and "days past terms" is its age.
 """
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 
 from app.tables.account_balance import AccountName as A
@@ -18,6 +19,7 @@ from app.tables.opening_position import OpeningPosition
 from app.tables.party_balance import PartyBalance
 from app.tables.transaction import Transaction
 from app.services.journal import DEBIT_NORMAL_ACCOUNTS
+from app.services.health_areas import MONEY_TIED_UP, PAYING_BILLS, RECORD_CHECK
 from app.services.party_ledger import party_key
 
 ZERO = Decimal("0")
@@ -47,7 +49,6 @@ SUPPLIER_CREDIT_TYPES = {
     "fees_licences", "other_cost", "goods_for_resale", "inventory_purchase", "stock_materials",
     "fixed_asset_purchase", "equipment_purchase",
 }
-DSCR_YELLOW = Decimal("1.25")
 
 
 def _key(value: date) -> int:
@@ -133,7 +134,7 @@ def _sales_spike(ledger: _Ledger, today_key: int) -> list[dict]:
     ratio = ((current / average - 1) * 100).quantize(CENT, rounding=ROUND_HALF_UP)
     return [
         _signal(
-            2, "Record check", severity, "revenue_vs_3_month_average", ratio,
+            2, RECORD_CHECK, severity, "revenue_vs_3_month_average", ratio,
             Decimal("100.00") if severity == "high" else Decimal("50.00"),
             f"Sales this month are {ratio}% above the 3-month average",
             "Month-to-date revenue vs average of the last 3 months",
@@ -208,7 +209,7 @@ def _aging(db, business_id, today: date, opening_date, *, customers: bool) -> li
     if customers:
         return [
             _signal(
-                7, "Working-capital risk", severity, "customer_days_overdue", days,
+                7, MONEY_TIED_UP, severity, "customer_days_overdue", days,
                 red if severity == "high" else yellow,
                 f"{count} customer balance(s) unpaid for {yellow}+ days; oldest is {name} at {days} days",
                 "Customer open items, oldest unpaid sale",
@@ -218,7 +219,7 @@ def _aging(db, business_id, today: date, opening_date, *, customers: bool) -> li
         ]
     return [
         _signal(
-            8, "Working-capital risk", severity, "supplier_days_unpaid", days,
+            8, MONEY_TIED_UP, severity, "supplier_days_unpaid", days,
             red if severity == "high" else yellow,
             f"{count} supplier bill(s) unpaid for {yellow}+ days; oldest is {name} at {days} days",
             "Supplier open items, oldest unpaid bill",
@@ -241,74 +242,12 @@ def _cash_running_short(ledger: _Ledger, today_key: int) -> list[dict]:
     severity = "high" if runway < Decimal("0.5") else "medium"
     return [
         _signal(
-            9, "Liquidity risk", severity, "cash_runway_months", runway,
+            9, PAYING_BILLS, severity, "cash_runway_months", runway,
             Decimal("0.50") if severity == "high" else Decimal("1.00"),
             f"Cash on hand covers {runway} month(s) of usual expenses",
             "Cash and bank vs average monthly expenses of the last 3 months",
             "Costs above receipts, a large stock or equipment purchase, or drawings.",
             "Delay non-urgent purchases and drawings, chase receivables, list payments due in the next 14 days.",
-        )
-    ]
-
-
-def _profit_not_cash(ledger: _Ledger, today_key: int) -> list[dict]:
-    streak = 0
-    key = today_key - 1
-    while ledger.first_key is not None and key > ledger.first_key:
-        if ledger.net_profit(key) > ZERO and ledger.cash_change.get(key, ZERO) < ZERO:
-            streak += 1
-            key -= 1
-            continue
-        break
-    if streak < 2:
-        return []
-    severity = "high" if streak >= 3 else "medium"
-    return [
-        _signal(
-            10, "Cash-flow risk", severity, "profitable_months_with_falling_cash", streak,
-            3 if severity == "high" else 2,
-            f"Profit was positive but cash and bank fell {streak} months in a row",
-            "Monthly net profit vs change in cash and bank",
-            "Stock build-up, unpaid customers, loan repayments, drawings or equipment purchases.",
-            "Show where the cash went (stock, customers, loans, owner) and act on the largest.",
-        )
-    ]
-
-
-def _new_loan_while_weak(db, business_id, ledger: _Ledger, today: date, ratio_framework) -> list[dict]:
-    window_start = today - timedelta(days=30)
-    transactions = (
-        db.query(Transaction)
-        .filter(Transaction.business_id == business_id, Transaction.transaction_date >= window_start)
-        .all()
-    )
-    reversed_ids = {row.reversal_of_id for row in transactions if row.reversal_of_id is not None}
-    new_loans = [
-        row for row in transactions
-        if row.transaction_type == "loan_received" and row.reversal_of_id is None and row.id not in reversed_ids
-    ]
-    if not new_loans:
-        return []
-    borrowed = sum((Decimal(str(row.amount)) for row in new_loans), ZERO)
-    dscr = next(
-        (row["value"] for row in (ratio_framework or {}).get("ratios", []) if row["key"] == "dscr"),
-        None,
-    )
-    runway_before = _runway_months(ledger.cash - borrowed, ledger.usual_monthly_expenses(_key(today)))
-    reasons = []
-    if dscr is not None and dscr < DSCR_YELLOW:
-        reasons.append(f"DSCR is {dscr}x, below its yellow line of {DSCR_YELLOW}x")
-    if runway_before is not None and runway_before < Decimal("0.5"):
-        reasons.append(f"cash before the loan covered only {runway_before} month(s) of expenses")
-    if not reasons:
-        return []
-    return [
-        _signal(
-            14, "Debt risk", "high", "new_loan_while_weak", borrowed, None,
-            "A loan was received while " + " and ".join(reasons),
-            "Loans received in the last 30 days",
-            "Borrowing to repay borrowing.",
-            "Show what the new instalment does to coverage and cash before the owner commits.",
         )
     ]
 
@@ -326,6 +265,4 @@ def build_trigger_signals(db, business_id, ratio_framework=None, today: date | N
         *_aging(db, business_id, today, opening_date, customers=True),
         *_aging(db, business_id, today, opening_date, customers=False),
         *_cash_running_short(ledger, today_key),
-        *_profit_not_cash(ledger, today_key),
-        *_new_loan_while_weak(db, business_id, ledger, today, ratio_framework),
     ]

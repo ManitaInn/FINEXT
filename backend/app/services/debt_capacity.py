@@ -1,15 +1,14 @@
 """Over-indebtedness status and borrowing capacity.
 
-Uses the debt thresholds of the FINEXT Ratio and Health Manager:
+Debt tests (the same two debt checks the Financial Health score uses):
   debt-to-equity   benchmark 1.0x   watch >= 2.0x   act >= 3.0x
-  debt-to-asset    benchmark 40%    watch >= 50%    act >= 70%
   debt service     benchmark 1.5x   watch <= 1.25x  act <= 1.0x   (EBITDA / scheduled principal + interest)
-  interest cover   benchmark 5.0x   watch <= 3.0x   act <= 1.5x
 plus one solvency test: debts larger than assets (equity at or below zero).
 
 Over-indebted = any test in its act zone; approaching = any test in its watch zone.
-Borrowing capacity is the extra debt and extra monthly payment that keep every
-test out of its watch zone ("maximum") or at its benchmark ("comfortable").
+Borrowing capacity is the extra debt and extra monthly payment that keep the tests
+out of their watch zone ("maximum") or at their benchmark ("comfortable"). Capacity
+also keeps debt-to-asset (loans / everything owned) under 40% / 50%.
 Debt is loans received plus lease obligations, as in the ratio sheet.
 """
 from datetime import date
@@ -44,7 +43,6 @@ THRESHOLDS = {
     "debt_to_equity": ("lower", Decimal("2.0"), Decimal("3.0")),
     "debt_to_asset": ("lower", Decimal("50"), Decimal("70")),
     "debt_service_coverage": ("higher", Decimal("1.25"), Decimal("1.0")),
-    "interest_coverage": ("higher", Decimal("3.0"), Decimal("1.5")),
 }
 
 
@@ -112,21 +110,18 @@ def _monthly_debt_service(db, business_id, today: date, recent_periods: list[dic
     return principal_due + interest
 
 
-def _ratios(debt: Decimal, assets: Decimal, equity: Decimal, ebitda: Decimal | None,
-            service: Decimal, ebit: Decimal | None, interest: Decimal) -> dict:
+def _ratios(debt: Decimal, equity: Decimal, ebitda: Decimal | None, service: Decimal) -> dict:
     return {
         "debt_to_equity": _r(debt / equity) if equity > ZERO else None,
-        "debt_to_asset": _r(debt / assets * HUNDRED) if assets > ZERO else None,
         "debt_service_coverage": _r(ebitda / service) if ebitda is not None and service > ZERO else None,
-        "interest_coverage": _r(ebit / interest) if ebit is not None and interest > ZERO else None,
     }
 
 
+# The same two debt checks the Financial Health score uses, plus the solvency check below.
+# Debt-to-asset still sets the borrowing-capacity limits (LIMITS) but is not a separate check.
 CHECK_LABELS = {
     "debt_to_equity": ("Debt-to-equity", "x", "2.0x", "3.0x"),
-    "debt_to_asset": ("Debt-to-asset", "%", "50%", "70%"),
     "debt_service_coverage": ("Debt service coverage", "x", "1.25x", "1.0x"),
-    "interest_coverage": ("Interest coverage", "x", "3.0x", "1.5x"),
 }
 
 
@@ -192,16 +187,11 @@ def build_debt_assessment(db, business_id, today: date | None = None) -> dict:
     enough_history = len(recent) == EARNINGS_MONTHS
     months = Decimal(max(1, len(recent)))
     ebitda = sum((p["income"]["ebitda"] for p in recent), ZERO) / months if recent else None
-    ebit = sum((p["income"]["ebit"] for p in recent), ZERO) / months if recent else None
-    interest = sum((p["income"]["interest"] for p in recent), ZERO) / months if recent else ZERO
     service = _monthly_debt_service(db, business_id, today, recent)
     # As in the ratio sheet, coverage ratios start after the first complete quarter;
-    # debt-to-equity, debt-to-asset and solvency apply from onboarding.
+    # debt-to-equity and solvency apply from onboarding.
     coverage_ebitda = ebitda if enough_history else None
-    coverage_ebit = ebit if enough_history else None
-    ratios = _ratios(
-        position["debt"], position["assets"], position["equity"], coverage_ebitda, service, coverage_ebit, interest
-    )
+    ratios = _ratios(position["debt"], position["equity"], coverage_ebitda, service)
     checks = _checks(position, ratios)
     status = _over_indebtedness(position, checks)
 

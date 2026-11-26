@@ -14,7 +14,7 @@ flowchart TD
     F --> I
     C --> F[Monthly transaction history]
     C --> J[Rule-based early-warning triggers]
-    I --> K[Risk Dashboard]
+    I --> K[Financial Health]
     J --> K
     B --> L[Auth / Session / Policy]
     L --> D
@@ -40,7 +40,7 @@ Each table lists the files in one folder and what they are for. Paths are from t
 | `.env.example` | Template for `backend/.env` (the Supabase `DATABASE_URL`); copy it, never commit the real `.env` |
 | `import_local_to_supabase.py` | One-time copy of older local-only records into Supabase |
 | `pytest.ini` | Test settings |
-| `README.md` | Backend details: accounting rules, sync, risk dashboard |
+| `README.md` | Backend details: accounting rules, sync, Financial Health |
 
 ### `backend/app/` — app setup
 
@@ -63,9 +63,8 @@ Each table lists the files in one folder and what they are for. Paths are from t
 | `inventory_routes.py` | Stock items and stock counts |
 | `import_routes.py` | Spreadsheet imports |
 | `financial_statements_routes.py` | Income statement, balance sheet, cash flow |
-| `risk_analysis_routes.py` | Risk dashboard, loan readiness, loan scenario |
+| `risk_analysis_routes.py` | Financial Health, loan readiness, loan scenario |
 | `sync_routes.py` | Offline sync status, retry and discard |
-| `policy_routes.py` | Platform policy text |
 
 ### `backend/app/tables/` — database tables (one file per table)
 
@@ -109,7 +108,8 @@ Each table lists the files in one folder and what they are for. Paths are from t
 | `ai_triggers.py` | Early-warning alerts (overdue bills, cash runway, sales spike…); rule-based |
 | `debt_capacity.py` | Over-indebtedness tests and how much more the business can borrow |
 | `monthly_history.py` | Month-by-month figures used by the trend checks |
-| `risk_analysis.py` | Combines everything into the risk dashboard and loan readiness |
+| `risk_analysis.py` | Combines every check into the Financial Health score and loan readiness |
+| `health_areas.py` | The five Financial Health areas every check belongs to |
 | `spreadsheet_import.py` | Reads imported spreadsheets |
 | `sync.py` | Offline queue, replay to Supabase, and the local mirror |
 
@@ -138,17 +138,16 @@ One file per area, named after what it tests (for example `test_accounting.py`, 
 | `BookkeepingPage.tsx` | Add entries and see the month's transactions |
 | `StatementsPage.tsx` | Financial statements |
 | `MonthEndPage.tsx` | Month-end close |
-| `RiskDashboardPage.tsx` | Risk dashboard |
+| `RiskDashboardPage.tsx` | Financial Health page |
 | `BusinessProfilePage.tsx` | Business profile and documents |
-| `GlossaryPage.tsx` | Glossary of terms |
-| `PlatformPolicyPage.tsx` | Platform policy |
+| `PlatformPolicyPage.tsx` | Terms & disclaimer shown to users |
 | `index.ts` | Exports the pages |
 
 ### `frontend/src/components/` — pieces shared between screens
 
 | File | What it is for |
 |---|---|
-| `DebtPanel.tsx` | Borrowing and debt panel on the risk dashboard |
+| `DebtPanel.tsx` | Borrowing and debt panel on the Financial Health page |
 | `SyncBanner.tsx` | Offline / syncing banner |
 | `ImportWizard.tsx`, `ImportSuccess.tsx` | Spreadsheet import steps |
 | `Notice.tsx`, `LoadingState.tsx`, `PageHeading.tsx` | Messages, loading spinner, page titles |
@@ -158,7 +157,7 @@ One file per area, named after what it tests (for example `test_accounting.py`, 
 | File | What it is for |
 |---|---|
 | `api-contract.md` | What each API endpoint accepts and returns |
-| `platform-policy.md` | Platform policy |
+| `production-readiness.md` | Internal checklist of what must be done before a real launch |
 | `repo-flow.md` | This file |
 
 ## Current architecture notes

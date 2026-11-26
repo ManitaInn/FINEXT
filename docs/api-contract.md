@@ -3,7 +3,7 @@
 ## Account access
 
 ### POST /auth/signup
-Create an account and its initial business profile. The account email, a password of at least 12 characters, and a `business` object with the business-profile fields are required. Signup creates a server-managed session and returns `access_token`, `token_type`, `user`, `business`, and `has_opening_position`.
+Create an account and its initial business profile. The account email, a password that meets the password rules (12–128 characters, with an uppercase letter, a lowercase letter, a number and a symbol; no leading or trailing space; must not contain the email name or be a common password — see `backend/app/password_policy.py`), and a `business` object with the business-profile fields are required. Signup creates a server-managed session and returns `access_token`, `token_type`, `user`, `business`, and `has_opening_position`.
 
 ### POST /auth/login
 Request body: `email`, `password`. Returns the same session and account context as signup.
@@ -64,7 +64,7 @@ Response: opening-position fields + id, business_id, customer_receivables, suppl
 - `GET /business/{business_id}/loan-readiness` returns the rule-based readiness profile and average operating cash flow over up to the latest six completed months when at least three months are available.
 - `POST /business/{business_id}/loan-readiness/scenario` accepts `proposed_amount` and `proposed_monthly_payment`. It compares the proposed payment with recent average operating cash flow and returns remaining cash flow and a coverage ratio. It is an educational scenario only: existing scheduled debt payments, pricing terms, fees, and lender criteria are not fully represented.
 
-The ratio framework monitors current ratio monthly; gross margin, net margin, EBITDA margin, expense ratio, inventory days, receivable days, and revenue growth monthly after comparable complete periods exist; and debt ratios, interest coverage, and DSCR quarterly. During the first six complete months it compares available ratios with the supplied FINEXT guide thresholds. From month seven it prioritizes the business's own recent history when enough comparable periods exist, retaining the guide values as secondary references. The guide thresholds are not verified Cambodia-specific or lender-approved industry benchmarks. Interest coverage uses quarterly EBIT divided by recorded interest expense; DSCR uses quarterly EBITDA divided by recorded principal and interest repayments, not a lender's future scheduled repayment obligations.
+The ratio framework monitors current ratio monthly; gross margin, net margin, expense ratio, and inventory days monthly after comparable complete periods exist; and debt-to-equity and DSCR quarterly. During the first six complete months it compares available ratios with the supplied FINEXT guide thresholds. From month seven it prioritizes the business's own recent history when enough comparable periods exist, retaining the guide values as secondary references. The guide thresholds are not verified Cambodia-specific or lender-approved industry benchmarks. DSCR uses quarterly EBITDA divided by recorded principal and interest repayments, not a lender's future scheduled repayment obligations.
 
 ## GET /business/{business_id}/opening-position
 Fetch the opening financial position for a business.
@@ -77,6 +77,9 @@ Record and process a transaction. Finance-team types include `product_sale`, `cu
 `inventory_purchase`, `stock_materials`, and `inventory_sold` require `item_name` and `quantity`. For `inventory_sold`, omit `amount`; COGS is calculated from weighted-average cost.
 
 `deposit_application` requires the customer name and applies held deposits against that customer's receivable without moving cash. `sales_return` requires `return_of_transaction_id` and the original customer's name. Select a payment method for a cash/bank/wallet refund, or omit it to issue a credit note against the customer's receivable. Optional returned-stock details (`item_name`, `quantity`, and `cost`) must be supplied together and must match the original product sale.
+
+## POST /business/{business_id}/transactions/preview
+Same request body and checks as creating a transaction, but nothing is saved. Returns `amount` and `lines`: each account the entry would change (`account`) and by how much (`change`, positive when the balance goes up, negative when it goes down). The Add entry form shows this as "This will record". Validation errors are returned exactly as for creating.
 
 ## GET /business/{business_id}/transactions
 List transactions, optionally filtered by transaction_type and inclusive start_date/end_date bounds (`YYYY-MM-DD`). Supports skip and limit query parameters.
