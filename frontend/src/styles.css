@@ -1315,8 +1315,10 @@ select::-ms-expand { display: none; }
 .entry-form-footnote { margin: -4px 0 0; font-size: 12px; }
 .month-overview-surface { padding: 20px 20px 18px; }
 .month-summary-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.month-summary-card { min-height: 70px; padding: 10px 12px; }
+.month-summary-card { min-height: 70px; min-width: 0; padding: 10px 12px; container-type: inline-size; }
 .month-summary-card span { font-size: 12px; }
+/* The amount shrinks with its card (for example when the sidebar is open) instead of spilling out. */
+.month-summary-card strong { font-size: clamp(13px, 12.5cqi, 22px); white-space: nowrap; }
 .month-in { color: #176b46; background: #E8F6F0; }
 .month-out { color: #8A1E3C; background: #FDECF0; }
 .month-left { grid-column: auto; min-height: 70px; }
