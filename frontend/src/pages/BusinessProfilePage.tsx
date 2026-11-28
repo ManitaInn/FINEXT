@@ -1,7 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import {
   BadgeCheck,
-  Briefcase,
   Building2,
   CalendarClock,
   CheckCircle2,
@@ -16,7 +15,6 @@ import {
   Pencil,
   Phone,
   ShieldCheck,
-  Tags,
   Trash2,
   Upload,
   User,
@@ -24,7 +22,7 @@ import {
 } from "lucide-react";
 
 import { api, type Business, type BusinessDocument, type BusinessDocumentType, type BusinessProfileUpdate } from "../lib/api";
-import { INDUSTRIES, PROVINCES } from "../lib/businessOptions";
+import { PROVINCES } from "../lib/businessOptions";
 import { askConfirm } from "../components/Dialog";
 import { describeError } from "../lib/errors";
 import { setPlainLanguage, usePlainLanguage } from "../lib/wording";
@@ -230,8 +228,6 @@ export default function BusinessProfilePage({ business, email, onBusinessUpdated
   const details: { icon: typeof User; label: string; value: string | null | undefined; wide?: boolean }[] = [
     { icon: User, label: "Owner", value: business.owner_name },
     { icon: Phone, label: "Contact", value: business.contact },
-    { icon: Briefcase, label: "Industry", value: business.business_type },
-    { icon: Tags, label: "Specific business type", value: business.business_sub_type },
     { icon: MapPin, label: "Province / municipality", value: business.location },
     { icon: CalendarClock, label: "Years operating", value: String(business.years_of_operation) },
     { icon: BadgeCheck, label: "Registration", value: registered ? business.registration_number || "Registered" : "Unregistered" },
@@ -251,7 +247,7 @@ export default function BusinessProfilePage({ business, email, onBusinessUpdated
         <div className="bp-avatar" aria-hidden="true">{initials || <Building2 size={26} />}</div>
         <div className="bp-hero-copy">
           <h2>{business.business_name}</h2>
-          <p>{[business.business_sub_type || business.business_type, business.location].filter(Boolean).join(" · ")}</p>
+          <p>{business.location}</p>
           <div className="bp-hero-chips">
             <span className={`bp-chip${registered ? " bp-chip-good" : ""}`}>
               <BadgeCheck size={14} /> {registered ? "Registered" : "Unregistered"}
@@ -280,12 +276,6 @@ export default function BusinessProfilePage({ business, email, onBusinessUpdated
             <label className="field"><span>Business name</span><input required maxLength={160} value={form.business_name} onChange={(event) => updateForm("business_name", event.target.value)} /></label>
             <label className="field"><span>Owner</span><input required maxLength={160} value={form.owner_name} onChange={(event) => updateForm("owner_name", event.target.value)} /></label>
             <label className="field"><span>Contact</span><input required maxLength={160} value={form.contact} onChange={(event) => updateForm("contact", event.target.value)} /></label>
-            <label className="field"><span>Industry</span>
-              <select required value={form.business_type} onChange={(event) => updateForm("business_type", event.target.value)}>
-                {withCurrent(INDUSTRIES, form.business_type).map((industry) => <option key={industry}>{industry}</option>)}
-              </select>
-            </label>
-            <label className="field"><span>Specific business type <small>Optional</small></span><input maxLength={120} placeholder="e.g. Grocery shop" value={form.business_sub_type} onChange={(event) => updateForm("business_sub_type", event.target.value)} /></label>
             <label className="field"><span>Province / municipality</span>
               <select required value={form.location} onChange={(event) => updateForm("location", event.target.value)}>
                 {withCurrent(PROVINCES, form.location).map((province) => <option key={province}>{province}</option>)}

@@ -168,6 +168,9 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .auth-form-section { grid-column: 1 / -1; padding: 9px 12px 9px 10px; border: 1px solid #D6E9FA; border-left: 4px solid var(--accent); border-radius: 8px; background: #F4F9FF; }
 .auth-form-section:first-child { margin-top: 0; }
 .auth-form-section h2 { display: flex; flex-direction: column-reverse; align-items: flex-start; gap: 10px; margin: 0; color: var(--ink); font-size: 18px; font-weight: 750; line-height: 1.15; text-align: left; }
+.auth-subsection { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; margin: 6px 0 -4px; color: var(--ink); font-size: 13px; font-weight: 700; letter-spacing: .02em; }
+.auth-subsection::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.auth-surface-signup .auth-form { row-gap: 14px; }
 .auth-step-count { margin: 0; padding: 2px 7px; border: 1px solid #FFE082; border-radius: 999px; color: var(--accent-ink); background: var(--accent-soft); font-size: 10px; font-weight: 600; }
 .auth-form-section p { margin: 5px 0 0; color: var(--muted); font-size: 11px; line-height: 1.35; text-align: left; }
 .auth-step-actions { display: grid; grid-template-columns: minmax(0, .55fr) minmax(0, 1fr); align-items: center; gap: 8px; }
@@ -751,6 +754,8 @@ td, td strong { font-size: 13px; }
 .entry-category-groups { display: grid; overflow: hidden; border: 1px solid var(--entry-line); border-radius: 15px; background: #fff; }
 .entry-category-group { border-top: 1px solid var(--entry-line); }
 .entry-category-group:first-child { border-top: 0; }
+.entry-move-note { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 12px 16px; color: var(--entry-ink); background: var(--entry-selected); }
+.entry-move-icon { display: grid; width: 34px; height: 34px; flex: 0 0 auto; place-items: center; border-radius: 50%; color: #fff; background: var(--entry-strong); }
 .entry-category-toggle { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 11px 16px; border: 0; color: var(--entry-ink); background: transparent; font: inherit; text-align: left; cursor: pointer; }
 .entry-category-toggle:hover { background: #F8FBFE; }
 .entry-category-toggle:focus-visible { outline: 2px solid var(--entry-primary); outline-offset: -2px; }
@@ -879,6 +884,30 @@ td, td strong { font-size: 13px; }
   .welcome-login { margin-top: 4px; font-size: 10px; }
 }
 
+/* Small screens (half-width windows, tablets, phones): picture on top, content centred,
+   page scrolls instead of squeezing into one screen. Overrides the rules above. */
+@media (max-width: 820px) {
+  .welcome-page { height: auto; min-height: 100dvh; padding: 24px clamp(16px, 4vw, 32px) 32px; overflow: visible; }
+  .welcome-body { grid-template-columns: minmax(0, 1fr); align-items: start; justify-items: center; gap: 24px; padding: 0; }
+  .welcome-art { display: grid; order: -1; margin: 0; }
+  .welcome-art img { width: min(100%, 480px); max-height: none; object-fit: contain; }
+  .welcome-copy { width: 100%; max-width: 760px; margin: 0 auto; }
+  .welcome-logo { width: 48px; margin-bottom: 6px; }
+  .welcome-copy h1 { margin: 8px 0 14px; font-size: 28px; line-height: 1.15; }
+  .welcome-lead { margin-bottom: 18px; font-size: 15px; line-height: 1.5; }
+  .welcome-benefits { gap: 10px; margin-bottom: 22px; }
+  .welcome-benefits li { gap: 12px; font-size: 15px; }
+  .welcome-benefits .section-icon { width: 34px; height: 34px; }
+  .welcome-cta { width: 100%; min-height: 46px; font-size: 15px; }
+  .welcome-login { margin-top: 12px; font-size: 14px; text-align: center; }
+}
+@media (max-width: 560px) {
+  .welcome-page { padding: 16px 16px 28px; }
+  .welcome-body { gap: 16px; }
+  .welcome-art img { width: min(100%, 300px); }
+  .welcome-copy h1 { font-size: 24px; }
+}
+
 @media (max-width: 820px) {
   .auth-page { width: 100%; min-height: 100dvh; align-content: start; gap: 8px; padding: 10px 18px; }
   .auth-page-signup { grid-template-rows: auto minmax(0, 1fr); gap: 6px; padding: 8px 12px; }
@@ -952,6 +981,47 @@ td, td strong { font-size: 13px; }
 .auth-page:not(.auth-page-signup) { grid-template-columns: minmax(230px, .6fr) minmax(0, 1.7fr); gap: clamp(16px, 2vw, 24px); }
 @media (max-width: 820px) {
   .auth-page:not(.auth-page-signup) { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+}
+
+/* Small screens (half-width windows, tablets, phones): stack the page and let it scroll
+   instead of squeezing everything into one screen height. Overrides the rules above. */
+@media (max-width: 820px) {
+  .auth-page,
+  .auth-page-signup { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; height: auto; min-height: 100dvh; overflow: visible; align-content: start; align-items: start; gap: 16px; padding: 16px; }
+  /* Top bar: logo left, Back right; heading underneath, lined up with the form card. */
+  .auth-intro { width: 100%; max-width: 680px; justify-self: center; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 12px; row-gap: 14px; }
+  .auth-brand { grid-column: 1; grid-row: 1; }
+  .auth-brand img { width: 44px; }
+  .auth-intro .auth-back { grid-column: 2; grid-row: 1; justify-self: end; margin: 0; padding: 6px 4px; }
+  .auth-heading { grid-column: 1 / -1; grid-row: 2; }
+  .auth-heading h1 { margin: 0 0 4px; font-size: 26px; line-height: 1.15; }
+  .auth-heading p { font-size: 13px; line-height: 1.45; }
+  .auth-surface,
+  .auth-surface-signup,
+  .auth-surface-login { width: 100%; max-width: 680px; justify-self: center; padding: 16px; }
+  .auth-form { gap: 10px; }
+  .auth-form-section { padding: 8px 10px; }
+  .auth-form-section h2 { font-size: 16px; }
+  .auth-form-section p { display: block; margin-top: 3px; font-size: 12px; line-height: 1.4; }
+  .auth-surface-signup .field { gap: 5px; font-size: 13px; line-height: 1.3; }
+  .auth-surface-signup .field input,
+  .auth-surface-signup .field select,
+  .auth-surface-signup .field textarea { min-height: 42px; padding: 8px 10px; font-size: 15px; }
+  .auth-surface-signup .password-input-wrap input { padding-right: 38px; }
+  .auth-submit { min-height: 44px; padding: 0 14px; font-size: 14px; }
+  .auth-switch { margin-top: 8px; font-size: 13px; }
+}
+@media (max-width: 560px) {
+  .auth-page,
+  .auth-page-signup { padding: 12px; gap: 12px; }
+  .auth-heading h1 { font-size: 22px; }
+  .auth-form,
+  .auth-form-login { grid-template-columns: minmax(0, 1fr); }
+  .auth-step-actions { grid-template-columns: minmax(0, 1fr); }
+  /* 16px inputs stop phones from zooming in when a field is tapped. */
+  .auth-surface-signup .field input,
+  .auth-surface-signup .field select,
+  .auth-surface-signup .field textarea { font-size: 16px; }
 }
 
 /* Keep financial figures visually consistent across pages and reports. */
