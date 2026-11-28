@@ -1860,3 +1860,33 @@ select::-ms-expand { display: none; }
 .ratio-bands li { display: grid; grid-template-columns: 12px 1fr auto; align-items: center; gap: 8px; font-size: 14px; color: var(--ink); }
 .ratio-bands i { width: 10px; height: 10px; border-radius: 50%; }
 .ratio-bands b { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* Expanded health check: money on the left, what's normal on the right */
+.hc-detail .ratio-simple { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; align-items: start; }
+.ratio-panel { display: grid; gap: 6px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface, #fff); }
+.ratio-panel-head { color: var(--muted); font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+.ratio-line { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; color: var(--ink); font-size: 14px; }
+.ratio-line > span:last-child { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ratio-line-total { margin-top: 2px; padding-top: 8px; border-top: 1px solid var(--line); font-weight: 700; }
+.ratio-line-total em { margin-left: 8px; padding: 1px 8px; border-radius: 999px; background: #E8F6F0; color: #176b46; font-size: 12px; font-style: normal; }
+.ratio-simple .ratio-bands { margin: 0; max-width: none; gap: 2px; }
+.ratio-simple .ratio-bands li { padding: 5px 8px; border-radius: 6px; color: var(--muted); }
+.ratio-simple .ratio-bands li b { color: var(--muted); font-weight: 600; }
+.ratio-simple .ratio-bands li.ratio-band-here { background: var(--canvas); color: var(--ink); font-weight: 600; }
+.ratio-simple .ratio-bands li.ratio-band-here b { color: var(--ink); font-weight: 700; }
+.ratio-line-total em.ratio-pill-yellow { background: #FFF4DE; color: #7A5A00; }
+.ratio-line-total em.ratio-pill-red { background: #FDECF0; color: #8A1E3C; }
+
+/* What to do now: problem card with a coloured edge, checklist inside */
+.risk-todo { border-left: 4px solid var(--dot); border-radius: 10px; }
+.risk-todo summary { padding: 12px 14px; }
+.risk-todo-text strong { font-size: 15px; line-height: 1.35; }
+.risk-todo-text small { color: var(--ink-soft); font-size: 13.5px; }
+.risk-todo-body { gap: 12px; margin: 0 12px 12px; padding: 12px 14px; border-radius: 8px; background: #fff; }
+.risk-todo-block { display: grid; gap: 6px; }
+.risk-todo-label { color: var(--muted); font-size: 11.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
+.risk-todo-steps { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; counter-reset: todo; }
+.risk-todo-steps li { display: flex; gap: 10px; align-items: baseline; color: var(--ink); font-size: 14px; line-height: 1.45; counter-increment: todo; }
+.risk-todo-steps li::before { content: counter(todo); flex: 0 0 22px; height: 22px; display: inline-grid; place-items: center; border-radius: 50%; background: var(--soft); color: var(--dot); font-size: 12px; font-weight: 800; }
+.risk-todo-why { line-height: 1.5; }
+@media (max-width: 560px) { .risk-todo-body { margin: 0 8px 8px; padding: 10px 12px; } }

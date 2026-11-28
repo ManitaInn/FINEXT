@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { AlertCircle, AlertTriangle, CheckCircle2, ChevronDown, Info, RefreshCw } from "lucide-react";
 
-import { api, clearGetCache, type FinancialRatio, type LoanScenarioAssessment, type RiskAnalysis, type RiskSignal, type UUID } from "../lib/api";
+import { api, clearGetCache, type FinancialRatio, type RiskAnalysis, type RiskSignal, type UUID } from "../lib/api";
 import { describeError } from "../lib/errors";
-import { Term, usePlainLanguage, usePlainText, useTermText } from "../lib/wording";
+import { usePlainLanguage, usePlainText, useTermText } from "../lib/wording";
 import Notice from "../components/Notice";
 import PageHeading from "../components/PageHeading";
 
@@ -94,6 +94,25 @@ const SEVERITY = {
   low: { label: "Minor", icon: Info },
 } as const;
 
+/** The number behind a to-do, said as one plain sentence (same wording as the Health checks tab). */
+function todoSentence(signal: RiskSignal): string | null {
+  const v = Number(signal.value);
+  const whole = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 1 });
+  const ratio = PLAIN_RATIO[signal.metric];
+  if (ratio) return ratio(v);
+  switch (signal.metric) {
+    case "customer_days_overdue": return `The oldest unpaid sale is ${whole(v)} days old.`;
+    case "supplier_days_unpaid": return `The oldest unpaid bill is ${whole(v)} days old.`;
+    case "cash_runway_months": return `Your cash would cover about ${whole(v)} ${v === 1 ? "month" : "months"} of usual costs.`;
+    case "negative_operating_cash_flow_streak": return `More cash went out than came in for ${whole(v)} months in a row.`;
+    case "revenue_change_pct": return `Sales are down ${whole(Math.abs(v))}% on the 3 months before.`;
+    case "revenue_vs_3_month_average": return `Sales this month are ${whole(v)}% higher than usual.`;
+    case "no_sales_last_month": return `The shop lost ${money(String(v))} that month with no sales.`;
+    case "solvency": return "The business owes more than everything it owns.";
+    default: return null;
+  }
+}
+
 /** One line per problem: what to do, with the reason and remaining steps one click away. */
 function TodoItem({ signal }: { signal: RiskSignal }) {
   const say = usePlainText();
@@ -103,26 +122,33 @@ function TodoItem({ signal }: { signal: RiskSignal }) {
   const caption = SIGNAL_UNITS[signal.metric]?.caption;
   const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
+  // Customer/supplier checks carry their own detail ("oldest is Dara at 45 days"); others get a plain sentence.
+  const summaryLine = detail ? sentence(detail) : todoSentence(signal) ?? `${signalValue(signal.metric, signal.value)}${caption ? ` ${caption}` : ""}`;
+
   return (
     <li className={`risk-todo risk-todo-${signal.severity}`}>
       <details>
         <summary>
-          <span className="risk-todo-dot" aria-hidden="true" />
           <span className="risk-todo-text">
-            <strong>{steps[0] ?? sentence(headline)}</strong>
-            <small>{steps[0] ? sentence(headline) : say(signal.category)}{detail ? ` · ${sentence(detail)}` : ""}</small>
+            <strong>{sentence(headline)}</strong>
+            <small>{summaryLine}</small>
           </span>
           <span className="risk-todo-tag">{SEVERITY[signal.severity].label}</span>
           <ChevronDown size={16} className="risk-todo-chevron" />
         </summary>
         <div className="risk-todo-body">
-          <p className="risk-todo-number"><strong>{signalValue(signal.metric, signal.value)}</strong>{caption ? ` ${caption}` : ""}</p>
-          {steps.length > 1 ? (
-            <ul className="risk-signal-steps">
-              {steps.slice(1).map((step) => <li key={step}>{step}</li>)}
-            </ul>
+          {steps.length ? (
+            <div className="risk-todo-block">
+              <span className="risk-todo-label">What to do</span>
+              <ol className="risk-todo-steps">
+                {steps.map((step) => <li key={step}>{step}</li>)}
+              </ol>
+            </div>
           ) : null}
-          <p className="risk-todo-why"><span>Why it happens:</span> {say(signal.explanation)}</p>
+          <div className="risk-todo-block">
+            <span className="risk-todo-label">Why it might be happening</span>
+            <p className="risk-todo-why">{say(signal.explanation)}</p>
+          </div>
         </div>
       </details>
     </li>
@@ -219,11 +245,11 @@ const fixed = (value: number, digits = 2) => value.toLocaleString(undefined, { m
 const PLAIN_RATIO: Record<string, (value: number) => string> = {
   current_ratio: (v) => `You have $${fixed(v)} for every $1 of bills due within a year.`,
   gross_profit_margin: (v) => `You keep $${fixed(v)} of every $100 of sales after paying for the goods.`,
-  net_profit_margin: (v) => `$${fixed(v)} of every $100 of sales is left as profit.`,
+  net_profit_margin: (v) => (v < 0 ? `You lost $${fixed(Math.abs(v))} for every $100 of sales.` : `$${fixed(v)} of every $100 of sales is left as profit.`),
   inventory_days: (v) => `Stock takes about ${fixed(v, 0)} days to sell.`,
   operating_expense_ratio: (v) => `$${fixed(v)} of every $100 of sales goes on running costs.`,
   debt_to_equity_ratio: (v) => `You have $${fixed(v)} of loans for every $1 of the owner's money in the business.`,
-  dscr: (v) => `Earnings cover loan payments ${fixed(v, 1)} times over.`,
+  dscr: (v) => `You earn $${fixed(v)} for every $1 of loan payments due.`,
 };
 
 const PLAIN_STATUS: Record<FinancialRatio["status"], string> = {
@@ -296,32 +322,51 @@ function RatioGauge({ ratio, compact = false }: { ratio: FinancialRatio; compact
     // Owner view: two plain sentences instead of a gauge. When judged against the business's own
     // level, red also needs the value to be outside the guide's good range (backend _status).
     const redLine = own === null ? act : higherIsBetter ? Math.min(act, Number(ratio.yellow)) : Math.max(act, Number(ratio.yellow));
+    const money = (value: number) => `${value < 0 ? "−" : ""}$${fixed(Math.abs(value), Number.isInteger(value) ? 0 : 2)}`;
+    const lines = ratio.breakdown ?? [];
+    const hasTotal = lines.some((line) => line.total);
+    const here = ratio.status === "red" ? "red" : ratio.status === "yellow" ? "yellow" : "green";
+    const bands = [
+      { key: "red", zone: "act", label: PLAIN_STATUS.red, range: `${higherIsBetter ? "Below" : "Above"} ${format(redLine)}` },
+      { key: "yellow", zone: "watch", label: PLAIN_STATUS.yellow, range: higherIsBetter ? `${format(redLine)} – ${format(watch)}` : `${format(watch)} – ${format(redLine)}` },
+      { key: "green", zone: "good", label: PLAIN_STATUS.green, range: `${higherIsBetter ? "Above" : "Below"} ${format(watch)}` },
+    ];
     return (
       <div className="ratio-simple">
-        {ratio.breakdown?.length ? (
-          <div className="ratio-money">
-            <span className="ratio-money-head">
+        {lines.length ? (
+          <div className="ratio-panel">
+            <span className="ratio-panel-head">
               {ratio.period ? new Date(`${ratio.period}T00:00:00`).toLocaleDateString(undefined, { month: "long", year: "numeric" }) : "Latest month"}
-              {ratio.frequency === "Quarterly" ? " (last 3 months)" : ""}
+              {ratio.frequency === "Quarterly" ? " · last 3 months" : ""}
             </span>
-            {ratio.breakdown.map((line) => (
-              <div className={`ratio-money-row${line.total ? " ratio-money-total" : ""}`} key={line.label}>
+            {lines.map((line) => (
+              <div className={`ratio-line${line.total ? " ratio-line-total" : ""}`} key={line.label}>
                 <span>{line.label}</span>
-                <span>{Number(line.amount) < 0 ? "−" : ""}${fixed(Math.abs(Number(line.amount)))}</span>
+                <span>{money(Number(line.amount))}{line.total ? <em className={`ratio-pill-${here}`}>{fullFormat(current)}</em> : null}</span>
               </div>
             ))}
-            <div className="ratio-money-row ratio-money-result">
-              <span>{termText(ratio.label)}</span>
-              <span>{fullFormat(current)}</span>
-            </div>
+            {!hasTotal ? (
+              <div className="ratio-line ratio-line-total">
+                <span>Result</span>
+                <span>{fullFormat(current)}</span>
+              </div>
+            ) : null}
           </div>
         ) : null}
-        <p>{own !== null ? <>Your usual level is <b>{format(own)}</b>.</> : <>A healthy level is <b>{higherIsBetter ? "above" : "below"} {format(watch)}</b>.</>}</p>
-        <ul className="ratio-bands">
-          <li><i className="ratio-zone-act" /><span>{PLAIN_STATUS.red}</span><b>{higherIsBetter ? "below" : "above"} {format(redLine)}</b></li>
-          <li><i className="ratio-zone-watch" /><span>{PLAIN_STATUS.yellow}</span><b>{higherIsBetter ? `${format(redLine)} – ${format(watch)}` : `${format(watch)} – ${format(redLine)}`}</b></li>
-          <li><i className="ratio-zone-good" /><span>{PLAIN_STATUS.green}</span><b>{higherIsBetter ? "above" : "below"} {format(watch)}</b></li>
-        </ul>
+        <div className="ratio-panel">
+          <span className="ratio-panel-head">
+            {own !== null ? <>What's normal · your usual {format(own)}</> : "What's normal"}
+          </span>
+          <ul className="ratio-bands">
+            {bands.map((band) => (
+              <li className={band.key === here ? "ratio-band-here" : undefined} key={band.key}>
+                <i className={`ratio-zone-${band.zone}`} />
+                <span>{band.label}</span>
+                <b>{band.range}</b>
+              </li>
+            ))}
+          </ul>
+        </div>
       </div>
     );
   }
@@ -560,11 +605,6 @@ export default function RiskDashboardPage({ businessId }: RiskDashboardPageProps
   const loadedBusinessId = useRef<UUID | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
-  const [proposedAmount, setProposedAmount] = useState("");
-  const [proposedMonthlyPayment, setProposedMonthlyPayment] = useState("");
-  const [scenario, setScenario] = useState<LoanScenarioAssessment | null>(null);
-  const [scenarioLoading, setScenarioLoading] = useState(false);
-  const [scenarioError, setScenarioError] = useState<string | null>(null);
   const [selectedRatioKey, setSelectedRatioKey] = useState("");
   const [showAllTodos, setShowAllTodos] = useState(false);
   const [exploreTab, setExploreTab] = useState<ExploreTab>("trends");
@@ -596,10 +636,6 @@ export default function RiskDashboardPage({ businessId }: RiskDashboardPageProps
       setData(null);
     }
     setError(null);
-    if (!refreshingExistingData) {
-      setScenario(null);
-      setScenarioError(null);
-    }
 
     api.getRiskAnalysis(businessId)
       .then((result) => {
@@ -623,22 +659,6 @@ export default function RiskDashboardPage({ businessId }: RiskDashboardPageProps
     };
   }, [businessId, refreshKey]);
 
-  async function assessScenario() {
-    setScenarioLoading(true);
-    setScenarioError(null);
-    setScenario(null);
-    try {
-      const result = await api.assessLoanScenario(businessId, {
-        proposed_amount: proposedAmount,
-        proposed_monthly_payment: proposedMonthlyPayment,
-      });
-      setScenario(result);
-    } catch (cause) {
-      setScenarioError(describeError(cause));
-    } finally {
-      setScenarioLoading(false);
-    }
-  }
 
   // The summary answers the five questions, each from the same checks as the to-do list.
   const questions = useMemo(() => {
@@ -665,7 +685,8 @@ export default function RiskDashboardPage({ businessId }: RiskDashboardPageProps
   );
   const severityRank = { high: 0, medium: 1, low: 2 };
   const sortedSignals = [...(data?.signals ?? [])].sort((a, b) => severityRank[a.severity] - severityRank[b.severity]);
-  const flaggedRatios = data?.ratio_framework.ratios.filter((ratio) => ratio.status === "red" || ratio.status === "yellow").length ?? 0;
+  // Same flagged checks as "What to do now", minus the unscored record check.
+  const flaggedRatios = data?.signals.filter((signal) => signal.category !== "Record check").length ?? 0;
 
   const tabs: { key: ExploreTab; label: string; badge?: string; tone?: string }[] = data ? [
     { key: "trends", label: "Monthly trends" },

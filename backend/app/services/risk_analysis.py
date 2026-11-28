@@ -92,11 +92,15 @@ def _trend_signals(monthly_history: list[dict]) -> tuple[list[dict], dict]:
                         "metric": "revenue_change_pct",
                         "value": trends["revenue_change_pct"],
                         "threshold": Decimal("-5.00"),
-                        "detected_pattern": "Revenue declined across the latest three months",
+                        "detected_pattern": (
+                            f"Sales in the last 3 months are down {abs(trends['revenue_change_pct'])}% "
+                            f"on the 3 months before"
+                        ),
                         "supporting_indicator": "Three-month revenue trend",
-                        "explanation": (
-                            f"Revenue for the latest three months changed by "
-                            f"{trends['revenue_change_pct']}% compared with the prior three months."
+                        "explanation": "Fewer customers, lower prices, a slow season, or sales that were not recorded.",
+                        "suggested_action": (
+                            "Check which products or days sold less, make sure every sale is recorded, "
+                            "try a promotion on popular items"
                         ),
                     }
                 )
@@ -129,8 +133,12 @@ def _trend_signals(monthly_history: list[dict]) -> tuple[list[dict], dict]:
                 ),
                 "supporting_indicator": "Monthly operating cash flow persistence",
                 "explanation": (
-                    "Repeated negative operating cash flow is a more persistent warning "
-                    "than a single negative period."
+                    "More cash went out than came in from running the shop, month after month: "
+                    "customers paying late, costs rising or sales falling."
+                ),
+                "suggested_action": (
+                    "Chase customers who owe you, delay purchases that can wait, "
+                    "check that prices still cover costs"
                 ),
             }
         )

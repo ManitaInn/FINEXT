@@ -611,6 +611,48 @@ def _breakdown(key: str, periods: list[dict], quarters: list[dict]) -> list[dict
     return []
 
 
+
+# Plain wording for the "What to do now" list: what was found, why it usually happens, and
+# what to do (comma-separated steps; the first one is the headline).
+RATIO_ADVICE = {
+    "gross_profit_margin": (
+        "Too little is kept after paying for goods",
+        "Goods cost more, prices were cut, or more stock was wasted or given away.",
+        "Check what suppliers now charge, raise prices on best sellers, cut waste and free extras.",
+    ),
+    "net_profit_margin": (
+        "Little or no profit is left after all costs",
+        "Costs grew faster than sales, or there was one large cost this month.",
+        "List this month's biggest costs, delay spending that can wait, check prices still cover all costs.",
+    ),
+    "operating_expense_ratio": (
+        "Running costs are taking too much of sales",
+        "Rent, wages or other bills went up, or sales went down.",
+        "Compare this month's running costs with a usual month, cut or delay non-essential spending, look for ways to lift sales.",
+    ),
+    "current_ratio": (
+        "Not much money to cover bills due soon",
+        "Cash went on stock, equipment or loan payments, or bills have built up.",
+        "List the bills due in the next 30 days, chase customers who owe you, hold off on big purchases.",
+    ),
+    "inventory_days": (
+        "Stock is taking too long to sell",
+        "Too much was ordered, or some items sell slowly.",
+        "Order smaller amounts more often, discount slow-selling items, stop reordering what does not sell.",
+    ),
+    "debt_to_equity_ratio": (
+        "Loans are high compared with the owner's money",
+        "New borrowing, or the owner's share fell from losses or money taken out.",
+        "Avoid taking new loans, keep profit in the business, take out less for personal use.",
+    ),
+    "dscr": (
+        "Earnings barely cover loan payments",
+        "Earnings fell, or loan payments went up.",
+        "Talk to the lender early about the payment plan, avoid new loans, focus on bringing in cash from sales.",
+    ),
+}
+
+
 def build_ratio_framework(db, business_id, today: date | None = None) -> dict:
     """Calculate scheduled ratios and stage-aware comparisons from posted ledger entries."""
     today = today or date.today()
@@ -693,15 +735,12 @@ def build_ratio_framework(db, business_id, today: date | None = None) -> dict:
                     "metric": key,
                     "value": value,
                     "threshold": baseline if use_baseline else definition["yellow"],
-                    "detected_pattern": f"{definition['label']} is in the {status} range",
+                    "detected_pattern": RATIO_ADVICE[key][0],
                     "supporting_indicator": (
                         f"{definition['frequency']} ratio · {ratio_rows[-1]['comparison_type'].replace('_', ' ')}"
                     ),
-                    "explanation": (
-                        f"{definition['label']} is {value}{definition['unit']}; "
-                        f"monitoring compares against "
-                        f"{'the business’s recent baseline' if use_baseline else 'the industry benchmark thresholds'}."
-                    ),
+                    "explanation": RATIO_ADVICE[key][1],
+                    "suggested_action": RATIO_ADVICE[key][2],
                 }
             )
 
