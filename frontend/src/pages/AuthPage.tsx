@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { ArrowLeft, ArrowRight, Check, Eye, EyeOff, LoaderCircle } from "lucide-react";
 
 import { api, type AuthResponse, type BusinessCreate } from "../lib/api";
-import { INDUSTRIES, PROVINCES } from "../lib/businessOptions";
+import { PROVINCES } from "../lib/businessOptions";
 import { describeError } from "../lib/errors";
 import { checkPassword } from "../lib/passwordPolicy";
 import Notice from "../components/Notice";
@@ -22,7 +22,9 @@ const EMPTY_BUSINESS: BusinessForm = {
   business_name: "",
   owner_name: "",
   contact: "",
-  business_type: "",
+  // FINEXT is built for small retail shops, so the industry is set for the owner.
+  business_type: "Retail",
+  business_sub_type: "",
   location: "",
   years_of_operation: "",
   registration_status: "",
@@ -140,8 +142,12 @@ export default function AuthPage({ onAuthenticated, initialMode = "signup", onBa
                 <h2>Owner details <span className="auth-step-count">Step 1 of 2</span></h2>
                 <p>Set up your login and owner contact information.</p>
               </div>
-              <label className="field"><span>Email address</span><input autoComplete="email" required type="email" value={email} onChange={(event) => setEmail(event.target.value)} /></label>
-              <label className="field"><span>Password</span><span className="password-input-wrap"><input autoComplete="new-password" minLength={12} maxLength={128} required aria-describedby="password-rules" type={showPassword ? "text" : "password"} value={password} onChange={(event) => setPassword(event.target.value)} /><button className="password-toggle" type="button" aria-label={showPassword ? "Hide password" : "Show password"} aria-pressed={showPassword} onClick={() => setShowPassword((visible) => !visible)}>{showPassword ? <EyeOff size={17} /> : <Eye size={17} />}</button></span>
+              <p className="auth-subsection">About you</p>
+              <label className="field"><span>Owner name</span><input autoComplete="name" maxLength={160} required value={business.owner_name} onChange={(event) => updateBusiness("owner_name", event.target.value)} /></label>
+              <label className="field"><span>Phone number</span><input autoComplete="tel" type="tel" inputMode="tel" placeholder="e.g. 012 345 678" maxLength={160} required value={business.contact} onChange={(event) => updateBusiness("contact", event.target.value)} /></label>
+              <p className="auth-subsection">Login details</p>
+              <label className="field field-wide"><span>Email address</span><input autoComplete="email" required type="email" value={email} onChange={(event) => setEmail(event.target.value)} /></label>
+              <label className="field field-wide"><span>Password</span><span className="password-input-wrap"><input autoComplete="new-password" minLength={12} maxLength={128} required aria-describedby="password-rules" type={showPassword ? "text" : "password"} value={password} onChange={(event) => setPassword(event.target.value)} /><button className="password-toggle" type="button" aria-label={showPassword ? "Hide password" : "Show password"} aria-pressed={showPassword} onClick={() => setShowPassword((visible) => !visible)}>{showPassword ? <EyeOff size={17} /> : <Eye size={17} />}</button></span>
                 {password ? (() => {
                   const core = passwordRules.filter((rule) => rule.core);
                   const metCount = core.filter((rule) => rule.met).length;
@@ -164,9 +170,7 @@ export default function AuthPage({ onAuthenticated, initialMode = "signup", onBa
                   );
                 })() : null}
               </label>
-              <label className="field"><span>Confirm password</span><span className="password-input-wrap"><input autoComplete="new-password" minLength={12} maxLength={128} required type={showConfirmPassword ? "text" : "password"} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} /><button className="password-toggle" type="button" aria-label={showConfirmPassword ? "Hide confirm password" : "Show confirm password"} aria-pressed={showConfirmPassword} onClick={() => setShowConfirmPassword((visible) => !visible)}>{showConfirmPassword ? <EyeOff size={17} /> : <Eye size={17} />}</button></span></label>
-              <label className="field"><span>Owner name</span><input autoComplete="name" maxLength={160} required value={business.owner_name} onChange={(event) => updateBusiness("owner_name", event.target.value)} /></label>
-              <label className="field"><span>Owner contact (phone or email)</span><input autoComplete="tel" maxLength={160} required value={business.contact} onChange={(event) => updateBusiness("contact", event.target.value)} /></label>
+              <label className="field field-wide"><span>Confirm password</span><span className="password-input-wrap"><input autoComplete="new-password" minLength={12} maxLength={128} required type={showConfirmPassword ? "text" : "password"} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} /><button className="password-toggle" type="button" aria-label={showConfirmPassword ? "Hide confirm password" : "Show confirm password"} aria-pressed={showConfirmPassword} onClick={() => setShowConfirmPassword((visible) => !visible)}>{showConfirmPassword ? <EyeOff size={17} /> : <Eye size={17} />}</button></span></label>
               <div className="field-wide">
                 {error ? <Notice kind="error">{error}</Notice> : null}
                 <button className="button button-primary full-button auth-submit" type="submit">
@@ -181,12 +185,6 @@ export default function AuthPage({ onAuthenticated, initialMode = "signup", onBa
                 <p>Tell us about the business you are setting up.</p>
               </div>
               <label className="field"><span>Business name</span><input autoComplete="organization" maxLength={160} required value={business.business_name} onChange={(event) => updateBusiness("business_name", event.target.value)} /></label>
-              <label className="field"><span>Industry</span>
-                <select required value={business.business_type} onChange={(event) => updateBusiness("business_type", event.target.value)}>
-                  <option value="" disabled>Select an industry</option>
-                  {INDUSTRIES.map((industry) => <option key={industry}>{industry}</option>)}
-                </select>
-              </label>
               <label className="field"><span>Province / municipality</span>
                 <select required value={business.location} onChange={(event) => updateBusiness("location", event.target.value)}>
                   <option value="" disabled>Select a province or municipality</option>

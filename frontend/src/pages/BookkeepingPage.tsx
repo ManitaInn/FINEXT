@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronUp, EllipsisVertical, LoaderCircle, ReceiptText, RotateCcw } from "lucide-react";
+import { ArrowLeft, ArrowLeftRight, ArrowRight, Check, ChevronDown, ChevronUp, EllipsisVertical, LoaderCircle, ReceiptText, RotateCcw } from "lucide-react";
 
 import { api, type LoanRecord, type PaymentMethod, type Transaction, type TransactionCreate, type TransactionPreview, type TransactionType, type UUID } from "../lib/api";
 import { accountLabel } from "../lib/accounts";
@@ -48,11 +48,13 @@ const TRANSACTION_OPTIONS: { value: TransactionType; label: string; direction: "
 const ENTRY_GROUPS: Record<EntryTab, { title: string; description: string; types: TransactionType[] }[]> = {
   in: [
     { title: "Sales", description: "Products, services, customer deposits", types: ["product_sale", "customer_deposit"] },
+    { title: "Customer payments", description: "A customer paying what they owe, or using their advance", types: ["customer_payment", "deposit_application"] },
     { title: "Other money in", description: "Loans, money you put in, other income", types: ["loan_received", "owner_capital", "other_income"] },
   ],
   out: [
     { title: "Monthly expenses", description: "Rent, utilities, salaries and more", types: ["rent", "wages", "utilities", "transport", "marketing", "repairs", "fees_licences", "other_cost"] },
     { title: "Stock & equipment", description: "Goods to resell, machines and vehicles", types: ["goods_for_resale", "equipment_purchase"] },
+    { title: "Pay a supplier", description: "Paying off a bill you bought on credit", types: ["supplier_payment"] },
     { title: "Loans, tax & owner", description: "Repayments, tax, money you take out", types: ["loan_repayment", "income_tax", "owner_drawings"] },
     { title: "Returns & refunds", description: "Customer refunds and sales returns", types: ["sales_return"] },
   ],
@@ -61,8 +63,8 @@ const ENTRY_GROUPS: Record<EntryTab, { title: string; description: string; types
   ],
 };
 
-const COMMON_ENTRY_TYPES = new Set(Object.values(ENTRY_GROUPS).flatMap((groups) => groups.flatMap((group) => group.types)));
-const LEGACY_TYPES = TRANSACTION_OPTIONS.filter((item) => !COMMON_ENTRY_TYPES.has(item.value));
+// Older general types (sale, operating_expense, ...) stay in TRANSACTION_OPTIONS so existing
+// entries still show their labels, but new entries are only made through the cards above.
 const PARTIAL_TYPES = new Set<TransactionType>(["sale", "operating_expense", "fixed_asset_purchase"]);
 const FINANCE_PARTIAL_TYPES = new Set<TransactionType>([
   "product_sale", "rent", "wages", "utilities", "transport", "marketing", "repairs",
@@ -447,9 +449,21 @@ export default function BookkeepingPage({ businessId }: BookkeepingPageProps) {
             </div>
             <div className="entry-category-groups">
               {ENTRY_GROUPS[entryTab].map((group) => {
-                const single = group.types.length === 1;
+                // A one-type card only picks directly when it is the tab's only card (Move money);
+                // otherwise it opens like the other cards so every card works the same way.
+                const single = group.types.length === 1 && ENTRY_GROUPS[entryTab].length === 1;
                 const chosen = group.types.find((type) => type === transactionType);
                 const chosenLabel = chosen ? termText(typeLabel(chosen)) : undefined;
+                // The only choice in this tab (Move money): already picked by the tab, so just explain it.
+                if (single) return (
+                  <div className="entry-move-note" key={group.title}>
+                    <span className="entry-move-icon"><ArrowLeftRight size={18} /></span>
+                    <span className="entry-category-copy">
+                      <strong>Moving money between your own accounts</strong>
+                      <small>{group.description}. Nothing is earned or spent, so profit doesn't change.</small>
+                    </span>
+                  </div>
+                );
                 const isOpen = !single && openEntryGroup === group.title;
                 return (
                   <section className={`entry-category-group${chosen ? " entry-category-group-chosen" : ""}${isOpen ? " entry-category-group-open" : ""}`} key={group.title}>
@@ -471,9 +485,7 @@ export default function BookkeepingPage({ businessId }: BookkeepingPageProps) {
                         <strong>{group.title}</strong>
                         <small>{chosenLabel && !single ? chosenLabel : group.description}</small>
                       </span>
-                      {single
-                        ? <span className="entry-category-radio">{chosen ? <Check size={14} /> : null}</span>
-                        : <ChevronDown size={18} className="entry-category-chevron" />}
+                      {single ? null : <ChevronDown size={18} className="entry-category-chevron" />}
                     </button>
                     {isOpen ? (
                       <div className="entry-category-options" role="radiogroup" aria-label={group.title}>
@@ -500,10 +512,6 @@ export default function BookkeepingPage({ businessId }: BookkeepingPageProps) {
                 );
               })}
             </div>
-            <details className="entry-advanced-types">
-              <summary>Other entry types</summary>
-              <label className="field"><span><Term>Transaction type</Term></span><select value={LEGACY_TYPES.some((item) => item.value === transactionType) ? transactionType : ""} onChange={(event) => { if (event.target.value) chooseTransactionType(event.target.value as TransactionType); }}><option value="">Choose another entry type</option>{LEGACY_TYPES.map((item) => <option key={item.value} value={item.value}>{termText(item.label)}</option>)}</select></label>
-            </details>
             </div>
 
             <div className="be-step">
