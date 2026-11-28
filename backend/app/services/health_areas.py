@@ -4,11 +4,11 @@ Each area answers one everyday question. The score counts only the worst check i
 area (yellow 20, red 30), so two checks about the same problem never count twice.
 """
 
-PROFIT = "Profit"                # Is money left over?
+PROFIT = "Profit"                # Is the shop making a profit?
 PAYING_BILLS = "Paying bills"    # Can the shop pay its bills?
-MONEY_TIED_UP = "Money tied up"  # Is money moving, not stuck?
-BORROWING = "Borrowing"          # Are loans at a safe level?
-SALES_TREND = "Sales trend"      # Are sales holding up?
+MONEY_TIED_UP = "Money tied up"  # Are payments and stock on time?
+BORROWING = "Borrowing"          # Is the shop's borrowing safe?
+SALES_TREND = "Sales trend"      # Are sales steady?
 
 AREAS = (PROFIT, PAYING_BILLS, MONEY_TIED_UP, BORROWING, SALES_TREND)
 

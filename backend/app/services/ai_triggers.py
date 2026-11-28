@@ -10,7 +10,7 @@ already cover them.
 No payment terms are captured on credit sales or bills, so an open item is
 treated as due on its transaction date and "days past terms" is its age.
 """
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
 from app.tables.account_balance import AccountName as A
@@ -20,6 +20,7 @@ from app.tables.party_balance import PartyBalance
 from app.tables.transaction import Transaction
 from app.services.journal import DEBIT_NORMAL_ACCOUNTS
 from app.services.health_areas import MONEY_TIED_UP, PAYING_BILLS, RECORD_CHECK
+from app.services.accounting import _transaction_data, party_effect
 from app.services.party_ledger import party_key
 
 ZERO = Decimal("0")
@@ -144,16 +145,26 @@ def _sales_spike(ledger: _Ledger, today_key: int) -> list[dict]:
     ]
 
 
-def _open_items(db, business_id, party_type: str, credit_types: set[str], opening_date: date | None):
-    """Oldest unpaid date per party, allocating payments to the oldest items first."""
+def _open_items(db, business_id, party_type: str, credit_types: set[str], opening_date: date | None, as_of: date):
+    """Oldest unpaid date per party at the end of `as_of`, allocating payments to the oldest items first."""
     transactions = (
         db.query(Transaction)
         .filter(Transaction.business_id == business_id)
         .all()
     )
     reversed_ids = {row.reversal_of_id for row in transactions if row.reversal_of_id is not None}
+    # Balance changes dated after `as_of`, so balances can be wound back to that day.
+    later: dict[str, Decimal] = {}
+    for row in transactions:
+        if row.transaction_date <= as_of or row.reversal_of_id is not None or row.id in reversed_ids:
+            continue
+        effect = party_effect(_transaction_data(row))
+        if effect is not None and effect[0] == party_type and effect[1]:
+            later[party_key(effect[1])] = later.get(party_key(effect[1]), ZERO) + Decimal(str(effect[2]))
     items: dict[str, list[tuple[date, Decimal]]] = {}
     for row in transactions:
+        if row.transaction_date > as_of:
+            continue
         if row.transaction_type not in credit_types or not row.party_name:
             continue
         if row.reversal_of_id is not None or row.id in reversed_ids:
@@ -170,7 +181,7 @@ def _open_items(db, business_id, party_type: str, credit_types: set[str], openin
         .all()
     )
     for party in parties:
-        outstanding = Decimal(str(party.balance or 0))
+        outstanding = Decimal(str(party.balance or 0)) - later.get(party.party_key, ZERO)
         if outstanding <= ZERO:
             continue
         party_items = sorted(items.get(party.party_key, []), reverse=True)  # newest first
@@ -189,11 +200,12 @@ def _open_items(db, business_id, party_type: str, credit_types: set[str], openin
 
 
 def _aging(db, business_id, today: date, opening_date, *, customers: bool) -> list[dict]:
+    """Unpaid customer or supplier balances as they stood at the end of `today`."""
     if customers:
-        open_items = _open_items(db, business_id, "customer", CUSTOMER_CREDIT_TYPES, opening_date)
+        open_items = _open_items(db, business_id, "customer", CUSTOMER_CREDIT_TYPES, opening_date, today)
         yellow, red = 30, 60
     else:
-        open_items = _open_items(db, business_id, "supplier", SUPPLIER_CREDIT_TYPES, opening_date)
+        open_items = _open_items(db, business_id, "supplier", SUPPLIER_CREDIT_TYPES, opening_date, today)
         yellow, red = 45, 60
     overdue = [
         (name, (today - oldest_date).days, balance)
@@ -236,7 +248,9 @@ def _runway_months(cash: Decimal, usual: Decimal | None) -> Decimal | None:
 
 
 def _cash_running_short(ledger: _Ledger, today_key: int) -> list[dict]:
-    runway = _runway_months(ledger.cash, ledger.usual_monthly_expenses(today_key))
+    """Cash at the end of the last finished month against the usual costs of the 3 months to it."""
+    cash = ledger.cash - sum((change for key, change in ledger.cash_change.items() if key >= today_key), ZERO)
+    runway = _runway_months(cash, ledger.usual_monthly_expenses(today_key))
     if runway is None or runway >= 1:
         return []
     severity = "high" if runway < Decimal("0.5") else "medium"
@@ -255,6 +269,7 @@ def _cash_running_short(ledger: _Ledger, today_key: int) -> list[dict]:
 def build_trigger_signals(db, business_id, ratio_framework=None, today: date | None = None) -> list[dict]:
     today = today or date.today()
     today_key = _key(today)
+    month_end = date(today.year, today.month, 1) - timedelta(days=1)
     ledger = _Ledger(db, business_id)
     position = db.query(OpeningPosition).filter(OpeningPosition.business_id == business_id).first()
     opening_date = position.as_of_date if position is not None else None
@@ -262,7 +277,8 @@ def build_trigger_signals(db, business_id, ratio_framework=None, today: date | N
         opening_date = date(ledger.first_key // 12, ledger.first_key % 12 + 1, 1)
     return [
         *_sales_spike(ledger, today_key),
-        *_aging(db, business_id, today, opening_date, customers=True),
-        *_aging(db, business_id, today, opening_date, customers=False),
+        # Scored checks use the end of the last finished month, like the ratios.
+        *_aging(db, business_id, month_end, opening_date, customers=True),
+        *_aging(db, business_id, month_end, opening_date, customers=False),
         *_cash_running_short(ledger, today_key),
     ]
