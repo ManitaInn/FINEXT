@@ -94,6 +94,25 @@ const SEVERITY = {
   low: { label: "Minor", icon: Info },
 } as const;
 
+/** The number behind a to-do, said as one plain sentence (same wording as the Health checks tab). */
+function todoSentence(signal: RiskSignal): string | null {
+  const v = Number(signal.value);
+  const whole = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 1 });
+  const ratio = PLAIN_RATIO[signal.metric];
+  if (ratio) return ratio(v);
+  switch (signal.metric) {
+    case "customer_days_overdue": return `The oldest unpaid sale is ${whole(v)} days old.`;
+    case "supplier_days_unpaid": return `The oldest unpaid bill is ${whole(v)} days old.`;
+    case "cash_runway_months": return `Your cash would cover about ${whole(v)} ${v === 1 ? "month" : "months"} of usual costs.`;
+    case "negative_operating_cash_flow_streak": return `More cash went out than came in for ${whole(v)} months in a row.`;
+    case "revenue_change_pct": return `Sales are down ${whole(Math.abs(v))}% on the 3 months before.`;
+    case "revenue_vs_3_month_average": return `Sales this month are ${whole(v)}% higher than usual.`;
+    case "no_sales_last_month": return `The shop lost ${money(String(v))} that month with no sales.`;
+    case "solvency": return "The business owes more than everything it owns.";
+    default: return null;
+  }
+}
+
 /** One line per problem: what to do, with the reason and remaining steps one click away. */
 function TodoItem({ signal }: { signal: RiskSignal }) {
   const say = usePlainText();
@@ -103,26 +122,33 @@ function TodoItem({ signal }: { signal: RiskSignal }) {
   const caption = SIGNAL_UNITS[signal.metric]?.caption;
   const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
+  // Customer/supplier checks carry their own detail ("oldest is Dara at 45 days"); others get a plain sentence.
+  const summaryLine = detail ? sentence(detail) : todoSentence(signal) ?? `${signalValue(signal.metric, signal.value)}${caption ? ` ${caption}` : ""}`;
+
   return (
     <li className={`risk-todo risk-todo-${signal.severity}`}>
       <details>
         <summary>
-          <span className="risk-todo-dot" aria-hidden="true" />
           <span className="risk-todo-text">
-            <strong>{steps[0] ?? sentence(headline)}</strong>
-            <small>{steps[0] ? sentence(headline) : say(signal.category)}{detail ? ` · ${sentence(detail)}` : ""}</small>
+            <strong>{sentence(headline)}</strong>
+            <small>{summaryLine}</small>
           </span>
           <span className="risk-todo-tag">{SEVERITY[signal.severity].label}</span>
           <ChevronDown size={16} className="risk-todo-chevron" />
         </summary>
         <div className="risk-todo-body">
-          <p className="risk-todo-number"><strong>{signalValue(signal.metric, signal.value)}</strong>{caption ? ` ${caption}` : ""}</p>
-          {steps.length > 1 ? (
-            <ul className="risk-signal-steps">
-              {steps.slice(1).map((step) => <li key={step}>{step}</li>)}
-            </ul>
+          {steps.length ? (
+            <div className="risk-todo-block">
+              <span className="risk-todo-label">What to do</span>
+              <ol className="risk-todo-steps">
+                {steps.map((step) => <li key={step}>{step}</li>)}
+              </ol>
+            </div>
           ) : null}
-          <p className="risk-todo-why"><span>Why it happens:</span> {say(signal.explanation)}</p>
+          <div className="risk-todo-block">
+            <span className="risk-todo-label">Why it might be happening</span>
+            <p className="risk-todo-why">{say(signal.explanation)}</p>
+          </div>
         </div>
       </details>
     </li>
@@ -219,11 +245,11 @@ const fixed = (value: number, digits = 2) => value.toLocaleString(undefined, { m
 const PLAIN_RATIO: Record<string, (value: number) => string> = {
   current_ratio: (v) => `You have $${fixed(v)} for every $1 of bills due within a year.`,
   gross_profit_margin: (v) => `You keep $${fixed(v)} of every $100 of sales after paying for the goods.`,
-  net_profit_margin: (v) => `$${fixed(v)} of every $100 of sales is left as profit.`,
+  net_profit_margin: (v) => (v < 0 ? `You lost $${fixed(Math.abs(v))} for every $100 of sales.` : `$${fixed(v)} of every $100 of sales is left as profit.`),
   inventory_days: (v) => `Stock takes about ${fixed(v, 0)} days to sell.`,
   operating_expense_ratio: (v) => `$${fixed(v)} of every $100 of sales goes on running costs.`,
   debt_to_equity_ratio: (v) => `You have $${fixed(v)} of loans for every $1 of the owner's money in the business.`,
-  dscr: (v) => `Earnings cover loan payments ${fixed(v, 1)} times over.`,
+  dscr: (v) => `You earn $${fixed(v)} for every $1 of loan payments due.`,
 };
 
 const PLAIN_STATUS: Record<FinancialRatio["status"], string> = {
