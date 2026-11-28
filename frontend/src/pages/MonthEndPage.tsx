@@ -168,9 +168,14 @@ export default function MonthEndPage({ businessId, onOpenMonth }: MonthEndPagePr
   }
 
   function payload(): MonthEndCloseRequest {
+    // Any row with an amount counts. Its note is made from the cost type and month.
     const complete = (items: ExpenseDraft[]) => items
-      .filter((item) => item.amount !== "" && item.description.trim())
-      .map((item) => ({ account: item.account, amount: item.amount, description: item.description }));
+      .filter((item) => item.amount !== "")
+      .map((item) => ({
+        account: item.account,
+        amount: item.amount,
+        description: `${accountLabel(item.account)} · ${monthName(period)}`,
+      }));
     return { period: `${period}-01`, accruals: complete(accruals), prepaid_releases: complete(prepaidReleases) };
   }
 
@@ -295,7 +300,6 @@ export default function MonthEndPage({ businessId, onOpenMonth }: MonthEndPagePr
       <div className="me-extra-row" key={item.key}>
         <label className="field"><span>Cost type</span><select value={item.account} onChange={(event) => updateExpense(setter, item.key, "account", event.target.value)}>{EXPENSE_ACCOUNTS.map((account) => <option key={account.value} value={account.value}>{account.label}</option>)}</select></label>
         <label className="field"><span>Amount</span><input type="number" min="0.01" step="0.01" inputMode="decimal" placeholder="0.00" value={item.amount} onChange={(event) => updateExpense(setter, item.key, "amount", event.target.value)} /></label>
-        <label className="field me-extra-description"><span>What is it for?</span><input placeholder="e.g. October electricity" value={item.description} onChange={(event) => updateExpense(setter, item.key, "description", event.target.value)} /></label>
         <button className="icon-button danger-icon" type="button" aria-label={`Remove ${noun}`} onClick={() => removeExpense(setter, item.key)}><X size={16} /></button>
       </div>
     ));
