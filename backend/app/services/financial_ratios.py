@@ -653,6 +653,19 @@ RATIO_ADVICE = {
 }
 
 
+# Used instead of the first RATIO_ADVICE line when the value is still fine by the guide and is
+# flagged only because it is worse than the business's own usual level.
+RATIO_WORSE_THAN_USUAL = {
+    "gross_profit_margin": "Less is kept after paying for goods than usual",
+    "net_profit_margin": "Profit is lower than usual",
+    "operating_expense_ratio": "Running costs are higher than usual",
+    "current_ratio": "Less money than usual to cover bills due soon",
+    "inventory_days": "Stock is taking longer to sell than usual",
+    "debt_to_equity_ratio": "Loans are higher than usual compared with the owner's money",
+    "dscr": "Earnings cover loan payments less well than usual",
+}
+
+
 def build_ratio_framework(db, business_id, today: date | None = None) -> dict:
     """Calculate scheduled ratios and stage-aware comparisons from posted ledger entries."""
     today = today or date.today()
@@ -735,7 +748,11 @@ def build_ratio_framework(db, business_id, today: date | None = None) -> dict:
                     "metric": key,
                     "value": value,
                     "threshold": baseline if use_baseline else definition["yellow"],
-                    "detected_pattern": RATIO_ADVICE[key][0],
+                    "detected_pattern": (
+                        RATIO_WORSE_THAN_USUAL[key]
+                        if use_baseline and _guide_status(definition, value) == "green"
+                        else RATIO_ADVICE[key][0]
+                    ),
                     "supporting_indicator": (
                         f"{definition['frequency']} ratio · {ratio_rows[-1]['comparison_type'].replace('_', ' ')}"
                     ),
