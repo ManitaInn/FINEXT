@@ -358,8 +358,11 @@ export default function BookkeepingPage({ businessId }: BookkeepingPageProps) {
     setError(null);
     setSuccess(null);
     try {
-      await api.reverseTransaction(businessId, transactionId);
-      setSuccess("Reversal posted and balances updated.");
+      const reversal = await api.reverseTransaction(businessId, transactionId);
+      // Show the reversal straight away (same date as the original, so same month);
+      // the background refresh below then confirms every number from the server.
+      setMonthTransactions((current) => (current.some((row) => row.id === reversal.id) ? current : [...current, reversal]));
+      setSuccess("Entry reversed. Its effect on your balances has been cancelled.");
       setRefreshKey((key) => key + 1);
     } catch (cause) {
       setError(describeError(cause));
@@ -639,14 +642,18 @@ export default function BookkeepingPage({ businessId }: BookkeepingPageProps) {
                     </button>
                     {isOpen ? <div className="month-group-entries">{group.entries.map((transaction) => {
                       const entryAmount = signedTransactionAmount(transaction) * (isOut ? -1 : 1) * (RETURN_TYPES.has(transaction.transaction_type) ? -1 : 1);
+                      const reversing = deletingId === transaction.id;
+                      const reversed = monthTransactions.some((row) => row.reversal_of_id === transaction.id);
                       return (
-                        <div className="month-entry-row" key={transaction.id}>
+                        <div className={`month-entry-row${reversing ? " month-entry-pending" : ""}${reversed ? " month-entry-reversed" : ""}`} key={transaction.id}>
                           <div className="month-entry-copy">
-                            <strong>{transaction.reversal_of_id ? "Reversal · " : ""}{termText(typeLabel(transaction.transaction_type))}</strong>
+                            <strong>{transaction.reversal_of_id ? "Reversal · " : ""}{termText(typeLabel(transaction.transaction_type))}{reversed ? <em className="month-entry-tag">Reversed</em> : null}</strong>
                             <span>{new Date(`${transaction.transaction_date}T00:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short" })}{transaction.party_name ? ` · ${transaction.party_name}` : ""}</span>
                             {transaction.description ? <small>{transaction.description}</small> : null}
                           </div>
-                          <strong className={entryAmount < 0 ? "month-negative" : "month-positive"}>{entryAmount < 0 ? "−" : "+"}${showAmount(Math.abs(entryAmount))}</strong>
+                          {reversing
+                            ? <strong className="month-entry-status"><LoaderCircle size={14} className="spin" /> Reversing…</strong>
+                            : <strong className={entryAmount < 0 ? "month-negative" : "month-positive"}>{entryAmount < 0 ? "−" : "+"}${showAmount(Math.abs(entryAmount))}</strong>}
                           <div className="transaction-action-menu"><button className="icon-button" type="button" aria-label={`Actions for ${typeLabel(transaction.transaction_type)}`} aria-expanded={actionMenuId === transaction.id} title="Transaction actions" disabled={deletingId !== null || transaction.reversal_of_id != null} onClick={() => setActionMenuId(actionMenuId === transaction.id ? null : transaction.id)}><EllipsisVertical size={16} /></button>{actionMenuId === transaction.id ? <div className="transaction-menu">{openBalance(transaction) > 0 ? <><button type="button" disabled={deletingId !== null} onClick={() => { setActionMenuId(null); void settleTransaction(transaction.id, false); }}>Mark remaining balance paid</button><button type="button" disabled={deletingId !== null} onClick={() => { setActionMenuId(null); void settleTransaction(transaction.id, true); }}>Record a part payment</button></> : null}<button className="transaction-menu-delete" type="button" disabled={deletingId !== null} onClick={() => { setActionMenuId(null); void reverseTransaction(transaction.id); }}>{deletingId === transaction.id ? <LoaderCircle size={14} className="spin" /> : <RotateCcw size={14} />} Reverse transaction</button></div> : null}</div>
                         </div>
                       );

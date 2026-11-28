@@ -1789,3 +1789,10 @@ select::-ms-expand { display: none; }
 .me-guide small { font-size: 13px; line-height: 1.55; }
 .me-guide-icon { width: 34px; height: 34px; border-radius: 10px; }
 .me-guide-note { gap: 8px; padding-top: 16px; font-size: 13px; line-height: 1.55; }
+
+/* Bookkeeping: feedback while reversing, and a clear mark on reversed entries. */
+.month-entry-pending { opacity: .7; }
+.month-entry-status { display: inline-flex; align-items: center; gap: 6px; color: var(--entry-muted) !important; font-weight: 600; }
+.month-entry-reversed .month-entry-copy, .month-entry-reversed > strong { opacity: .55; }
+.month-entry-reversed > strong { text-decoration: line-through; }
+.month-entry-tag { margin-left: 8px; padding: 1px 7px; border-radius: 999px; color: var(--entry-muted); background: #ECEFF1; font-size: 10px; font-style: normal; font-weight: 700; vertical-align: middle; }
