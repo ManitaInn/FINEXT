@@ -101,6 +101,24 @@ export default function MonthEndPage({ businessId, onOpenMonth }: MonthEndPagePr
   const [refreshKey, setRefreshKey] = useState(0);
   const [viewing, setViewing] = useState<MonthEndClose | null>(null);
   const [timelineYear, setTimelineYear] = useState(() => Number(previousMonth().slice(0, 4)));
+  // First month the books cover (from the starting balances); earlier months have nothing to close.
+  const [firstMonth, setFirstMonth] = useState<string | null>(null);
+
+  useEffect(() => {
+    let current = true;
+    api.getOpeningPosition(businessId)
+      .then((opening) => {
+        if (!current || !opening.as_of_date) return;
+        const start = new Date(`${opening.as_of_date}T00:00:00`);
+        // Existing balances are "through" that date, so the books start the next day.
+        if (opening.entry_method !== "start_fresh") start.setDate(start.getDate() + 1);
+        setFirstMonth(`${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, "0")}`);
+      })
+      .catch(() => undefined);
+    return () => {
+      current = false;
+    };
+  }, [businessId]);
 
   useEffect(() => {
     let current = true;
@@ -313,6 +331,7 @@ export default function MonthEndPage({ businessId, onOpenMonth }: MonthEndPagePr
             <span><i className="me-dot me-dot-closed" />Closed</span>
             <span><i className="me-dot me-dot-open" />To close</span>
             <span><i className="me-dot me-dot-current" />In progress</span>
+            <span><i className="me-dot me-dot-none" />Nothing to close</span>
           </div>
           <div className="me-timeline-nav">
             <button className="icon-button bordered-icon" type="button" aria-label="Previous year" onClick={() => setTimelineYear((year) => year - 1)}><ChevronLeft size={16} /></button>
@@ -323,7 +342,8 @@ export default function MonthEndPage({ businessId, onOpenMonth }: MonthEndPagePr
           {SHORT_MONTHS.map((short, index) => {
             const key = `${timelineYear}-${String(index + 1).padStart(2, "0")}`;
             const closed = closedMonths.get(key);
-            const state = closed ? "closed" : key === thisMonth ? "current" : key > thisMonth ? "future" : "open";
+            const beforeStart = !closed && firstMonth !== null && key < firstMonth;
+            const state = closed ? "closed" : beforeStart ? "future" : key === thisMonth ? "current" : key > thisMonth ? "future" : "open";
             const selected = !closed && key === period;
             return (
               <button

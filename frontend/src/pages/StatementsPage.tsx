@@ -218,6 +218,33 @@ export default function StatementsPage({ businessId }: StatementsPageProps) {
   const [error, setError] = useState<string | null>(null);
   const [reportScope, setReportScope] = useState<ReportScope>("income");
   const [refreshKey, setRefreshKey] = useState(0);
+  // First day the books cover (from the starting balances). Nothing exists before it.
+  const [booksStart, setBooksStart] = useState<string | null>(null);
+
+  useEffect(() => {
+    let current = true;
+    api.getOpeningPosition(businessId)
+      .then((opening) => {
+        if (!current || !opening.as_of_date) return;
+        const start = new Date(`${opening.as_of_date}T00:00:00`);
+        // Existing balances are "through" that date, so the books start the next day.
+        if (opening.entry_method !== "start_fresh") start.setDate(start.getDate() + 1);
+        setBooksStart(`${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, "0")}-${String(start.getDate()).padStart(2, "0")}`);
+      })
+      .catch(() => undefined);
+    return () => {
+      current = false;
+    };
+  }, [businessId]);
+  // Earliest date the owner can pick: the first day of the month the books start.
+  const minPickDate = booksStart ? `${booksStart.slice(0, 7)}-01` : undefined;
+  const draftTooEarly = Boolean(minPickDate && draftDate < minPickDate);
+  // No future dates: there are no entries there yet. Today still selects the current period.
+  const maxPickDate = todayDateString();
+  const draftTooLate = draftDate > maxPickDate;
+  const booksStartLabel = booksStart
+    ? new Date(`${booksStart}T00:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })
+    : "";
 
   useEffect(() => {
     let current = true;
@@ -418,11 +445,19 @@ export default function StatementsPage({ businessId }: StatementsPageProps) {
           <div className="statement-grid">
             <div className="statement-section">
               <h3>Current · {currentPeriodLabel}</h3>
+              {booksStart && data.periods.current_start < booksStart ? <p className="statement-partial-note">Records start on {booksStartLabel}, so this column covers part of the period only.</p> : null}
               {rows(currentValues, definitions, currency)}
             </div>
             <div className="statement-section">
               <h3>Prior · {priorPeriodLabel}</h3>
-              {rows(priorValues, definitions, currency)}
+              {booksStart && data.periods.prior_end < booksStart ? (
+                <p className="statement-unavailable">Not available. This business's records in FINEXT start on {booksStartLabel}, so there is nothing to compare with yet.</p>
+              ) : (
+                <>
+                  {booksStart && data.periods.prior_start < booksStart ? <p className="statement-partial-note">Records start on {booksStartLabel}, so this column covers part of the period only.</p> : null}
+                  {rows(priorValues, definitions, currency)}
+                </>
+              )}
             </div>
           </div>
           {statementType === "balance" ? (
@@ -542,9 +577,9 @@ export default function StatementsPage({ businessId }: StatementsPageProps) {
           </label>
           <label className="field report-setup-date">
             <span>Any date in the period</span>
-            <input type="date" required value={draftDate} onChange={(event) => setDraftDate(event.target.value)} />
+            <input type="date" required min={minPickDate} max={maxPickDate} value={draftDate} onChange={(event) => setDraftDate(event.target.value)} />
           </label>
-          <button className="button button-primary report-apply" type="submit" disabled={!draftPending || !draftPeriods || loading}>
+          <button className="button button-primary report-apply" type="submit" disabled={!draftPending || !draftPeriods || loading || draftTooEarly || draftTooLate}>
             <Check size={16} /> Apply
           </button>
           {draftPeriods ? (
@@ -554,6 +589,8 @@ export default function StatementsPage({ businessId }: StatementsPageProps) {
               {" · compared with "}<strong>{periodRange(draftPeriods.prior_start_date, draftPeriods.prior_end_date)}</strong>
             </p>
           ) : null}
+          {draftTooEarly ? <p className="statement-partial-note">This business's records start on {booksStartLabel}. Choose a date from then onwards.</p> : null}
+          {draftTooLate ? <p className="statement-partial-note">That date is in the future, so there are no entries yet. Choose today or an earlier date.</p> : null}
         </form>
       </section>
 
