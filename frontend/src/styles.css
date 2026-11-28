@@ -1796,3 +1796,20 @@ select::-ms-expand { display: none; }
 .month-entry-reversed .month-entry-copy, .month-entry-reversed > strong { opacity: .55; }
 .month-entry-reversed > strong { text-decoration: line-through; }
 .month-entry-tag { margin-left: 8px; padding: 1px 7px; border-radius: 999px; color: var(--entry-muted); background: #ECEFF1; font-size: 10px; font-style: normal; font-weight: 700; vertical-align: middle; }
+.me-dot-none { background: #DCE3EC; }
+
+/* Statements: periods before the business's records start. */
+.statement-unavailable { margin: 12px 0 0; padding: 14px 16px; border: 1px dashed var(--line); border-radius: 10px; color: var(--muted); background: #F7F9FC; font-size: 13px; line-height: 1.5; }
+.statement-partial-note { margin: 6px 0 8px; color: var(--muted); font-size: 12px; font-style: italic; }
+
+/* Month-end: stop the extra-cost rows spilling under the side panel on mid-size windows. */
+.me-extra-row { grid-template-columns: minmax(0, 1fr) minmax(0, .7fr) minmax(0, 1.4fr) auto; }
+.me-extra-row .field, .me-extra-row input, .me-extra-row select { min-width: 0; }
+@media (max-width: 1280px) {
+  .me-layout { grid-template-columns: minmax(0, 1fr); }
+  .me-extra-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
+  .me-extra-description { grid-column: 1 / -1; grid-row: 2; }
+}
+@media (max-width: 640px) {
+  .me-extra-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+}
