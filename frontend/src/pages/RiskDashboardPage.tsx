@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { AlertCircle, AlertTriangle, CheckCircle2, ChevronDown, Info, RefreshCw } from "lucide-react";
 
-import { api, clearGetCache, type FinancialRatio, type LoanScenarioAssessment, type RiskAnalysis, type RiskSignal, type UUID } from "../lib/api";
+import { api, clearGetCache, type FinancialRatio, type RiskAnalysis, type RiskSignal, type UUID } from "../lib/api";
 import { describeError } from "../lib/errors";
-import { Term, usePlainLanguage, usePlainText, useTermText } from "../lib/wording";
+import { usePlainLanguage, usePlainText, useTermText } from "../lib/wording";
 import Notice from "../components/Notice";
 import PageHeading from "../components/PageHeading";
 
@@ -296,32 +296,51 @@ function RatioGauge({ ratio, compact = false }: { ratio: FinancialRatio; compact
     // Owner view: two plain sentences instead of a gauge. When judged against the business's own
     // level, red also needs the value to be outside the guide's good range (backend _status).
     const redLine = own === null ? act : higherIsBetter ? Math.min(act, Number(ratio.yellow)) : Math.max(act, Number(ratio.yellow));
+    const money = (value: number) => `${value < 0 ? "−" : ""}$${fixed(Math.abs(value), Number.isInteger(value) ? 0 : 2)}`;
+    const lines = ratio.breakdown ?? [];
+    const hasTotal = lines.some((line) => line.total);
+    const here = ratio.status === "red" ? "red" : ratio.status === "yellow" ? "yellow" : "green";
+    const bands = [
+      { key: "red", zone: "act", label: PLAIN_STATUS.red, range: `${higherIsBetter ? "Below" : "Above"} ${format(redLine)}` },
+      { key: "yellow", zone: "watch", label: PLAIN_STATUS.yellow, range: higherIsBetter ? `${format(redLine)} – ${format(watch)}` : `${format(watch)} – ${format(redLine)}` },
+      { key: "green", zone: "good", label: PLAIN_STATUS.green, range: `${higherIsBetter ? "Above" : "Below"} ${format(watch)}` },
+    ];
     return (
       <div className="ratio-simple">
-        {ratio.breakdown?.length ? (
-          <div className="ratio-money">
-            <span className="ratio-money-head">
+        {lines.length ? (
+          <div className="ratio-panel">
+            <span className="ratio-panel-head">
               {ratio.period ? new Date(`${ratio.period}T00:00:00`).toLocaleDateString(undefined, { month: "long", year: "numeric" }) : "Latest month"}
-              {ratio.frequency === "Quarterly" ? " (last 3 months)" : ""}
+              {ratio.frequency === "Quarterly" ? " · last 3 months" : ""}
             </span>
-            {ratio.breakdown.map((line) => (
-              <div className={`ratio-money-row${line.total ? " ratio-money-total" : ""}`} key={line.label}>
+            {lines.map((line) => (
+              <div className={`ratio-line${line.total ? " ratio-line-total" : ""}`} key={line.label}>
                 <span>{line.label}</span>
-                <span>{Number(line.amount) < 0 ? "−" : ""}${fixed(Math.abs(Number(line.amount)))}</span>
+                <span>{money(Number(line.amount))}{line.total ? <em className={`ratio-pill-${here}`}>{fullFormat(current)}</em> : null}</span>
               </div>
             ))}
-            <div className="ratio-money-row ratio-money-result">
-              <span>{termText(ratio.label)}</span>
-              <span>{fullFormat(current)}</span>
-            </div>
+            {!hasTotal ? (
+              <div className="ratio-line ratio-line-total">
+                <span>Result</span>
+                <span>{fullFormat(current)}</span>
+              </div>
+            ) : null}
           </div>
         ) : null}
-        <p>{own !== null ? <>Your usual level is <b>{format(own)}</b>.</> : <>A healthy level is <b>{higherIsBetter ? "above" : "below"} {format(watch)}</b>.</>}</p>
-        <ul className="ratio-bands">
-          <li><i className="ratio-zone-act" /><span>{PLAIN_STATUS.red}</span><b>{higherIsBetter ? "below" : "above"} {format(redLine)}</b></li>
-          <li><i className="ratio-zone-watch" /><span>{PLAIN_STATUS.yellow}</span><b>{higherIsBetter ? `${format(redLine)} – ${format(watch)}` : `${format(watch)} – ${format(redLine)}`}</b></li>
-          <li><i className="ratio-zone-good" /><span>{PLAIN_STATUS.green}</span><b>{higherIsBetter ? "above" : "below"} {format(watch)}</b></li>
-        </ul>
+        <div className="ratio-panel">
+          <span className="ratio-panel-head">
+            {own !== null ? <>What's normal · your usual {format(own)}</> : "What's normal"}
+          </span>
+          <ul className="ratio-bands">
+            {bands.map((band) => (
+              <li className={band.key === here ? "ratio-band-here" : undefined} key={band.key}>
+                <i className={`ratio-zone-${band.zone}`} />
+                <span>{band.label}</span>
+                <b>{band.range}</b>
+              </li>
+            ))}
+          </ul>
+        </div>
       </div>
     );
   }
@@ -560,11 +579,6 @@ export default function RiskDashboardPage({ businessId }: RiskDashboardPageProps
   const loadedBusinessId = useRef<UUID | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
-  const [proposedAmount, setProposedAmount] = useState("");
-  const [proposedMonthlyPayment, setProposedMonthlyPayment] = useState("");
-  const [scenario, setScenario] = useState<LoanScenarioAssessment | null>(null);
-  const [scenarioLoading, setScenarioLoading] = useState(false);
-  const [scenarioError, setScenarioError] = useState<string | null>(null);
   const [selectedRatioKey, setSelectedRatioKey] = useState("");
   const [showAllTodos, setShowAllTodos] = useState(false);
   const [exploreTab, setExploreTab] = useState<ExploreTab>("trends");
@@ -596,10 +610,6 @@ export default function RiskDashboardPage({ businessId }: RiskDashboardPageProps
       setData(null);
     }
     setError(null);
-    if (!refreshingExistingData) {
-      setScenario(null);
-      setScenarioError(null);
-    }
 
     api.getRiskAnalysis(businessId)
       .then((result) => {
@@ -623,22 +633,6 @@ export default function RiskDashboardPage({ businessId }: RiskDashboardPageProps
     };
   }, [businessId, refreshKey]);
 
-  async function assessScenario() {
-    setScenarioLoading(true);
-    setScenarioError(null);
-    setScenario(null);
-    try {
-      const result = await api.assessLoanScenario(businessId, {
-        proposed_amount: proposedAmount,
-        proposed_monthly_payment: proposedMonthlyPayment,
-      });
-      setScenario(result);
-    } catch (cause) {
-      setScenarioError(describeError(cause));
-    } finally {
-      setScenarioLoading(false);
-    }
-  }
 
   // The summary answers the five questions, each from the same checks as the to-do list.
   const questions = useMemo(() => {
@@ -665,7 +659,8 @@ export default function RiskDashboardPage({ businessId }: RiskDashboardPageProps
   );
   const severityRank = { high: 0, medium: 1, low: 2 };
   const sortedSignals = [...(data?.signals ?? [])].sort((a, b) => severityRank[a.severity] - severityRank[b.severity]);
-  const flaggedRatios = data?.ratio_framework.ratios.filter((ratio) => ratio.status === "red" || ratio.status === "yellow").length ?? 0;
+  // Same flagged checks as "What to do now", minus the unscored record check.
+  const flaggedRatios = data?.signals.filter((signal) => signal.category !== "Record check").length ?? 0;
 
   const tabs: { key: ExploreTab; label: string; badge?: string; tone?: string }[] = data ? [
     { key: "trends", label: "Monthly trends" },
