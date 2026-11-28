@@ -296,8 +296,9 @@ def test_triggers_flag_short_cash_and_overdue_customers_and_suppliers(db):
     signals = {s["trigger"]: s for s in build_trigger_signals(db, business.id, today=date(2025, 8, 15))}
     assert signals[9]["severity"] == "high"  # 200 cash / 900 usual expenses = 0.22 months
     assert signals[9]["value"] == D("0.22")
-    assert signals[8]["severity"] == "high" and signals[8]["value"] == 106  # bill unpaid 106 days
-    assert signals[7]["severity"] == "medium" and signals[7]["value"] == 45  # sale unpaid 45 days
+    # Ages are measured at the end of the last finished month (31 July), like the ratios.
+    assert signals[8]["severity"] == "high" and signals[8]["value"] == 91  # bill unpaid 91 days at 31 July
+    assert signals[7]["severity"] == "medium" and signals[7]["value"] == 30  # sale unpaid 30 days at 31 July
 
 
 def test_triggers_flag_sales_spike_and_no_longer_raise_dropped_checks(db):

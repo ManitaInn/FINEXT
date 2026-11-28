@@ -403,6 +403,8 @@ export interface RiskMetrics {
 
 export interface FinancialRatio {
   key: string;
+  /** Money figures behind the ratio, from the same period as its value. */
+  breakdown?: { label: string; amount: DecimalValue; total?: boolean }[];
   label: string;
   value: DecimalValue | null;
   unit: "x" | "%" | "days";

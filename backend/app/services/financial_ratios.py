@@ -227,6 +227,10 @@ def _ratio_snapshot(balances: dict[AccountName, Decimal]) -> dict[str, Decimal |
         "inventory": balances[AccountName.INVENTORY],
         "accounts_receivable": balances[AccountName.ACCOUNTS_RECEIVABLE],
         "assets": total_assets,
+        "current_assets": assets,
+        "current_liabilities": liabilities,
+        "debt": debt,
+        "equity": equity,
     }
 
 
@@ -554,6 +558,59 @@ def _primary_value(key: str, onboarding: dict, periods: list[dict], quarters: li
     return _monthly_ratios(current_period, prior_period).get(key), current_period["month"]
 
 
+def _money(value) -> Decimal:
+    return _rounded(Decimal(value))
+
+
+def _breakdown(key: str, periods: list[dict], quarters: list[dict]) -> list[dict]:
+    """The money figures behind a ratio, from the same period as its value, for the owner view."""
+    if key in {"gross_profit_margin", "net_profit_margin", "operating_expense_ratio", "inventory_days"} and periods:
+        period = periods[-1]
+        income = period["income"]
+        cogs = period["movement"][AccountName.COGS]
+        if key == "gross_profit_margin":
+            return [
+                {"label": "Sales", "amount": _money(income["revenue"])},
+                {"label": "Cost of goods sold", "amount": _money(-cogs)},
+                {"label": "Kept after paying for goods", "amount": _money(income["gross_profit"]), "total": True},
+            ]
+        if key == "net_profit_margin":
+            return [
+                {"label": "Sales", "amount": _money(income["revenue"])},
+                {"label": "All costs", "amount": _money(income["net_income"] - income["revenue"])},
+                {"label": "Profit", "amount": _money(income["net_income"]), "total": True},
+            ]
+        if key == "operating_expense_ratio":
+            return [
+                {"label": "Sales", "amount": _money(income["revenue"])},
+                {"label": "Running costs (rent, wages, bills…)", "amount": _money(income["operating_expenses"]), "total": True},
+            ]
+        return [
+            {"label": "Stock on hand at month end", "amount": _money(period["balances"]["inventory"])},
+            {"label": "Cost of goods sold this month", "amount": _money(cogs)},
+        ]
+    if key == "current_ratio" and periods:
+        balances = periods[-1]["balances"]
+        return [
+            {"label": "Cash, money owed to you and stock", "amount": _money(balances["current_assets"])},
+            {"label": "Bills and loan payments due within a year", "amount": _money(balances["current_liabilities"])},
+        ]
+    if key == "debt_to_equity_ratio" and quarters:
+        return [
+            {"label": "Loans", "amount": _money(quarters[-1]["debt"])},
+            {"label": "Owner's money in the business", "amount": _money(quarters[-1]["equity"])},
+        ]
+    if key == "dscr":
+        available = [quarter for quarter in quarters if quarter.get("dscr") is not None]
+        if available:
+            quarter = available[-1]
+            return [
+                {"label": "Earnings over the last 3 months (before interest, tax and wear)", "amount": _money(quarter["period_income"]["ebitda"])},
+                {"label": "Loan payments due (repayments + interest)", "amount": _money(quarter["debt_service"])},
+            ]
+    return []
+
+
 def build_ratio_framework(db, business_id, today: date | None = None) -> dict:
     """Calculate scheduled ratios and stage-aware comparisons from posted ledger entries."""
     today = today or date.today()
@@ -625,6 +682,7 @@ def build_ratio_framework(db, business_id, today: date | None = None) -> dict:
                 "red": definition["red"],
                 "direction": definition["direction"],
                 "baseline_periods": min(3, len(prior_history)),
+                "breakdown": _breakdown(key, periods, quarters) if available else [],
             }
         )
         if available and value is not None and status in {"yellow", "red"}:

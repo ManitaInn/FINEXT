@@ -4,7 +4,6 @@ import { AlertCircle, AlertTriangle, CheckCircle2, ChevronDown, Info, RefreshCw 
 import { api, clearGetCache, type FinancialRatio, type LoanScenarioAssessment, type RiskAnalysis, type RiskSignal, type UUID } from "../lib/api";
 import { describeError } from "../lib/errors";
 import { Term, usePlainLanguage, usePlainText, useTermText } from "../lib/wording";
-import DebtDetails, { borrowingTone, debtStatusTone, money as amountOrNA } from "../components/DebtPanel";
 import Notice from "../components/Notice";
 import PageHeading from "../components/PageHeading";
 
@@ -130,7 +129,7 @@ function TodoItem({ signal }: { signal: RiskSignal }) {
   );
 }
 
-type ExploreTab = "trends" | "ratios" | "borrowing" | "method";
+type ExploreTab = "trends" | "ratios" | "method";
 
 /**
  * The five Financial Health areas (backend: app/services/health_areas.py). Each answers one
@@ -139,35 +138,78 @@ type ExploreTab = "trends" | "ratios" | "borrowing" | "method";
 const HEALTH_AREAS = [
   {
     area: "Profit",
-    question: "Is money left over?",
-    fine: "Costs are covered with money to spare",
-    checks: "Profit after paying for goods (yellow at 28% or less, red at 23% or less), profit after all costs (yellow at 3% or less, red at 0% or less), and running costs (yellow at 30% of sales or more, red at 35% or more). A finished month with costs but no sales is red.",
+    question: "Is the shop making a profit?",
+    fine: "Making more than it spends",
+    checks: [
+      { name: "Gross profit margin", green: "Above 28%", yellow: "23% to 28%", red: "23% or less" },
+      { name: "Net profit margin", green: "Above 3%", yellow: "0% to 3%", red: "0% or less" },
+      { name: "Operating expense ratio", green: "Under 30%", yellow: "30% to 35%", red: "35% or more" },
+      { name: "Any sales in the month", green: "Yes", yellow: "No yellow, yes or no check", red: "Costs but no sales" },
+    ],
   },
   {
     area: "Paying bills",
     question: "Can the shop pay its bills?",
-    fine: "Enough coming in for what is due",
-    checks: "Money coming in soon for every $1 due within a year (yellow at 1.20 or less, red at 1.00 or less), months of cash left (yellow under 1, red under half a month), and day-to-day cash going out 2 months in a row (red at 3).",
+    fine: "Enough money for upcoming bills",
+    checks: [
+      { name: "Current ratio", green: "Above 1.20", yellow: "1.00 to 1.20", red: "1.00 or less" },
+      { name: "Months of cash left", green: "1 or more", yellow: "½ to 1", red: "Under ½" },
+      { name: "Day-to-day cash going out", green: "0 or 1", yellow: "2", red: "3 or more" },
+    ],
   },
   {
     area: "Money tied up",
-    question: "Is money moving, not stuck?",
-    fine: "Customers, bills and stock are on time",
-    checks: "Customers owing for 30+ days (red at 60), supplier bills unpaid for 45+ days (red at 60), and stock taking 60+ days to sell (red at 70).",
+    question: "Are payments and stock on time?",
+    fine: "Customers pay, bills get paid and stock sells on time",
+    checks: [
+      { name: "Days customers take to pay", green: "Under 30", yellow: "30 to 59", red: "60 or more" },
+      { name: "Days to pay supplier bills", green: "Under 45", yellow: "45 to 59", red: "60 or more" },
+      { name: "Inventory days", green: "Under 60", yellow: "60 to 69", red: "70 or more" },
+    ],
   },
   {
     area: "Borrowing",
-    question: "Are loans at a safe level?",
-    fine: "Loans are within safe limits",
-    checks: "Loans for every $1 of the owner's money (yellow at 2, red at 3), and whether earnings cover loan payments (yellow at 1.25 times or less, red at 1.00). Debts larger than everything the business owns are red.",
+    question: "Is the shop's borrowing safe?",
+    fine: "Not borrowing too much",
+    checks: [
+      { name: "Debt-to-equity", green: "Under 2", yellow: "2 to 3", red: "3 or more" },
+      { name: "Debt service coverage (DSCR)", green: "Over 1.25×", yellow: "1.00× to 1.25×", red: "1.00× or less" },
+      { name: "Debts compared with everything owned", green: "Less", yellow: "No yellow, yes or no check", red: "More" },
+    ],
   },
   {
     area: "Sales trend",
-    question: "Are sales holding up?",
+    question: "Are sales steady?",
     fine: "Sales are steady or growing",
-    checks: "Sales in the last 3 months compared with the 3 before (yellow at 5% down, red at 15% down).",
+    checks: [
+      { name: "Sales, last 3 months vs the 3 before", green: "Up, or down under 5%", yellow: "5% to 15% down", red: "15% or more down" },
+    ],
   },
 ] as const;
+
+/** Which of the five questions each ratio answers (backend: RATIO_AREAS in financial_ratios.py). */
+const RATIO_AREA: Record<string, string> = {
+  current_ratio: "Paying bills",
+  gross_profit_margin: "Profit",
+  net_profit_margin: "Profit",
+  operating_expense_ratio: "Profit",
+  inventory_days: "Money tied up",
+  debt_to_equity_ratio: "Borrowing",
+  dscr: "Borrowing",
+};
+
+/**
+ * Scored checks that are not ratios. The API only sends a value for these when they are flagged
+ * (as a signal), so an unflagged one is shown as good with a plain sentence.
+ */
+const EXTRA_CHECKS: { area: string; metric: string; name: string; ok: string; unit?: string }[] = [
+  { area: "Profit", metric: "no_sales_last_month", name: "Any sales in the month", ok: "The month had sales." },
+  { area: "Paying bills", metric: "cash_runway_months", name: "Months of cash left", ok: "Cash covers at least a month of usual costs.", unit: " months" },
+  { area: "Paying bills", metric: "negative_operating_cash_flow_streak", name: "Day-to-day cash going out", ok: "Day-to-day cash did not go out 2 months in a row.", unit: " months" },
+  { area: "Money tied up", metric: "customer_days_overdue", name: "Days customers take to pay", ok: "No customer has owed for 30+ days.", unit: " days" },
+  { area: "Money tied up", metric: "supplier_days_unpaid", name: "Days to pay supplier bills", ok: "No supplier bill is unpaid for 45+ days.", unit: " days" },
+  { area: "Borrowing", metric: "solvency", name: "Debts compared with everything owned", ok: "The business owns more than it owes." },
+];
 
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -206,11 +248,14 @@ function RatioGauge({ ratio, compact = false }: { ratio: FinancialRatio; compact
   const termText = useTermText();
   const plain = usePlainLanguage();
   const current = Number(ratio.value);
-  const watch = Number(ratio.yellow);
-  const act = Number(ratio.red);
   const guide = Number(ratio.benchmark);
   const own = ratio.comparison_type === "own_baseline" && ratio.comparison_value !== null ? Number(ratio.comparison_value) : null;
   const higherIsBetter = ratio.direction === "higher";
+  // After six months the status is judged against the business's own usual level (backend
+  // _baseline_status: 10% worse is yellow, 20% worse is red), so draw the zones from that level.
+  const ownStep = (share: number) => (own === 0 && ratio.unit === "%" ? share * 100 : Math.abs(own ?? 0) * share);
+  const watch = own !== null ? (higherIsBetter ? own - ownStep(0.1) : own + ownStep(0.1)) : Number(ratio.yellow);
+  const act = own !== null ? (higherIsBetter ? own - ownStep(0.2) : own + ownStep(0.2)) : Number(ratio.red);
 
   const values = [current, watch, act, guide, ...(own === null ? [] : [own])];
   const dataMin = Math.min(...values);
@@ -232,8 +277,10 @@ function RatioGauge({ ratio, compact = false }: { ratio: FinancialRatio; compact
         { key: "act", from: act, to: maximum },
       ];
 
-  const format = (value: number) => (plain && ratio.unit === "x" ? fixed(value) : formatRatioNumber(value, ratio.unit));
-  const [goodWord, watchWord, actWord] = plain ? ["Good", "Keep an eye on it", "Needs action"] : ["Good", "Watch", "Act"];
+  const fullFormat = (value: number) => (plain && ratio.unit === "x" ? fixed(value) : formatRatioNumber(value, ratio.unit));
+  // In the compact (expanded row) view, drop trailing ".00" so the levels read as 28%, not 28.00%.
+  const format = (value: number) => (compact ? fullFormat(value).replace(/\.00(?=\D|$)/, "").replace(/(\.\d)0(?=\D|$)/, "$1") : fullFormat(value));
+  const [goodWord, watchWord, actWord] = compact ? ["Good", "Watch", "Needs action"] : plain ? ["Good", "Keep an eye on it", "Needs action"] : ["Good", "Watch", "Act"];
   const zoneText = higherIsBetter
     ? { good: `${goodWord}: above ${format(watch)}`, watch: `${watchWord}: ${format(act)} – ${format(watch)}`, act: `${actWord}: below ${format(act)}` }
     : { good: `${goodWord}: below ${format(watch)}`, watch: `${watchWord}: ${format(watch)} – ${format(act)}`, act: `${actWord}: above ${format(act)}` };
@@ -245,9 +292,43 @@ function RatioGauge({ ratio, compact = false }: { ratio: FinancialRatio; compact
         ? "is in the act zone and needs attention"
         : "is still building a baseline";
 
+  if (compact) {
+    // Owner view: two plain sentences instead of a gauge. When judged against the business's own
+    // level, red also needs the value to be outside the guide's good range (backend _status).
+    const redLine = own === null ? act : higherIsBetter ? Math.min(act, Number(ratio.yellow)) : Math.max(act, Number(ratio.yellow));
+    return (
+      <div className="ratio-simple">
+        {ratio.breakdown?.length ? (
+          <div className="ratio-money">
+            <span className="ratio-money-head">
+              {ratio.period ? new Date(`${ratio.period}T00:00:00`).toLocaleDateString(undefined, { month: "long", year: "numeric" }) : "Latest month"}
+              {ratio.frequency === "Quarterly" ? " (last 3 months)" : ""}
+            </span>
+            {ratio.breakdown.map((line) => (
+              <div className={`ratio-money-row${line.total ? " ratio-money-total" : ""}`} key={line.label}>
+                <span>{line.label}</span>
+                <span>{Number(line.amount) < 0 ? "−" : ""}${fixed(Math.abs(Number(line.amount)))}</span>
+              </div>
+            ))}
+            <div className="ratio-money-row ratio-money-result">
+              <span>{termText(ratio.label)}</span>
+              <span>{fullFormat(current)}</span>
+            </div>
+          </div>
+        ) : null}
+        <p>{own !== null ? <>Your usual level is <b>{format(own)}</b>.</> : <>A healthy level is <b>{higherIsBetter ? "above" : "below"} {format(watch)}</b>.</>}</p>
+        <ul className="ratio-bands">
+          <li><i className="ratio-zone-act" /><span>{PLAIN_STATUS.red}</span><b>{higherIsBetter ? "below" : "above"} {format(redLine)}</b></li>
+          <li><i className="ratio-zone-watch" /><span>{PLAIN_STATUS.yellow}</span><b>{higherIsBetter ? `${format(redLine)} – ${format(watch)}` : `${format(watch)} – ${format(redLine)}`}</b></li>
+          <li><i className="ratio-zone-good" /><span>{PLAIN_STATUS.green}</span><b>{higherIsBetter ? "above" : "below"} {format(watch)}</b></li>
+        </ul>
+      </div>
+    );
+  }
+
   const guidePosition = position(guide);
   const ownPosition = own === null ? null : position(own);
-  const ownOnSecondRow = ownPosition !== null && Math.abs(ownPosition - guidePosition) < 16;
+  const ownOnSecondRow = !compact && ownPosition !== null && Math.abs(ownPosition - guidePosition) < 16;
 
   return (
     <div className="ratio-gauge">
@@ -257,7 +338,7 @@ function RatioGauge({ ratio, compact = false }: { ratio: FinancialRatio; compact
           <span className={`ratio-status ratio-status-${ratio.status}`}>{plain ? PLAIN_STATUS[ratio.status] : ratioStatusLabel(ratio.status)}</span>
         </div>
       ) : null}
-      {plain && PLAIN_RATIO[ratio.key] ? (
+      {compact ? null : plain && PLAIN_RATIO[ratio.key] ? (
         <p className="ratio-gauge-sentence">
           {PLAIN_RATIO[ratio.key](current)} {plainGuide(ratio, format)}{own === null ? "." : `; your usual level is ${format(own)}.`}
         </p>
@@ -274,7 +355,7 @@ function RatioGauge({ ratio, compact = false }: { ratio: FinancialRatio; compact
         aria-label={`${termText(ratio.label)} ${format(current)}. ${zoneText.good}. ${zoneText.watch}. ${zoneText.act}. Guide ${format(guide)}${own === null ? "" : `, your average ${format(own)}`}.`}
       >
         <div className={`ratio-gauge-pin ratio-gauge-pin-${ratio.status}${position(current) > 85 ? " ratio-gauge-pin-end" : position(current) < 15 ? " ratio-gauge-pin-start" : ""}`} style={{ left: `${position(current)}%` }}>
-          <span>You · {format(current)}</span>
+          <span>You · {fullFormat(current)}</span>
         </div>
         <div className="ratio-gauge-track">
           {zones.map((zone) => (
@@ -285,18 +366,21 @@ function RatioGauge({ ratio, compact = false }: { ratio: FinancialRatio; compact
             />
           ))}
         </div>
-        <div className="ratio-gauge-tick" style={{ left: `${guidePosition}%` }}><span>Guide {format(guide)}</span></div>
+        {compact ? null : <div className="ratio-gauge-tick" style={{ left: `${guidePosition}%` }}><span>Guide {format(guide)}</span></div>}
         {own !== null && ownPosition !== null ? (
           <div className={`ratio-gauge-tick ratio-gauge-tick-own${ownOnSecondRow ? " ratio-gauge-tick-low" : ""}`} style={{ left: `${ownPosition}%` }}>
-            <span>Your avg {format(own)}</span>
+            <span>{compact ? "Your usual" : "Your avg"} {format(own)}</span>
           </div>
         ) : null}
       </div>
 
+      {compact && own !== null ? (
+        <p className="ratio-gauge-own-note">Compared with your usual level: 10% worse is yellow, 20% worse is red.</p>
+      ) : null}
       <div className="ratio-gauge-legend">
-        <span><i className="ratio-zone-good" />{zoneText.good}</span>
-        <span><i className="ratio-zone-watch" />{zoneText.watch}</span>
         <span><i className="ratio-zone-act" />{zoneText.act}</span>
+        <span><i className="ratio-zone-watch" />{zoneText.watch}</span>
+        <span><i className="ratio-zone-good" />{zoneText.good}</span>
       </div>
     </div>
   );
@@ -586,12 +670,6 @@ export default function RiskDashboardPage({ businessId }: RiskDashboardPageProps
   const tabs: { key: ExploreTab; label: string; badge?: string; tone?: string }[] = data ? [
     { key: "trends", label: "Monthly trends" },
     { key: "ratios", label: termText("Ratios"), badge: flaggedRatios ? `${flaggedRatios} flagged` : undefined, tone: flaggedRatios ? "warning" : undefined },
-    ...(data.debt_assessment || data.loan_readiness ? [{
-      key: "borrowing" as const,
-      label: "Borrowing",
-      badge: data.debt_assessment ? say(data.debt_assessment.over_indebtedness.label) : undefined,
-      tone: data.debt_assessment?.over_indebtedness.status === "over_indebted" ? "danger" : data.debt_assessment?.over_indebtedness.status === "approaching" ? "warning" : "good",
-    }] : []),
     { key: "method", label: "How scoring works" },
   ] : [];
   const activeTab = tabs.some((tab) => tab.key === exploreTab) ? exploreTab : "trends";
@@ -706,12 +784,21 @@ export default function RiskDashboardPage({ businessId }: RiskDashboardPageProps
                 const waiting = ratios.filter((ratio) => !ready.includes(ratio));
                 const rank: Record<string, number> = { red: 0, yellow: 1, baseline_building: 2, green: 3 };
                 const ordered = [...ready].sort((a, b) => (rank[a.status] ?? 4) - (rank[b.status] ?? 4));
-                const count = (status: string) => ready.filter((ratio) => ratio.status === status).length;
+                // Sales trend is not a ratio, but it answers the fifth question, so it gets a row too.
+                const salesChange = data.trends.revenue_change_pct === null ? null : Number(data.trends.revenue_change_pct);
+                const salesStatus = salesChange === null ? null : salesChange <= -15 ? "red" : salesChange <= -5 ? "yellow" : "green";
+                const extras = EXTRA_CHECKS.map((check) => {
+                  const signal = data.signals.find((item) => item.metric === check.metric);
+                  const status = signal ? (signal.severity === "high" ? "red" : "yellow") : "green";
+                  const value = signal && check.unit ? `${fixed(Number(signal.value), check.unit === " days" ? 0 : 1)}${check.unit}` : "";
+                  return { ...check, status, value, detail: signal ? capitalize(say(plural(signal.detected_pattern))) + "." : check.ok };
+                });
+                const count = (status: string) => ready.filter((ratio) => ratio.status === status).length + (salesStatus === status ? 1 : 0) + extras.filter((check) => check.status === status).length;
                 const tally = [
                   { key: "red", label: plain ? "need action" : "act", value: count("red") },
                   { key: "yellow", label: plain ? "to keep an eye on" : "watch", value: count("yellow") },
                   { key: "green", label: plain ? "good" : "within range", value: count("green") + count("baseline_building") },
-                  { key: "muted", label: plain ? "waiting for data" : "not yet available", value: waiting.length },
+                  { key: "muted", label: plain ? "waiting for data" : "not yet available", value: waiting.length + (salesStatus === null ? 1 : 0) },
                 ].filter((item) => item.value > 0);
                 return (
                   <>
@@ -720,9 +807,36 @@ export default function RiskDashboardPage({ businessId }: RiskDashboardPageProps
                         <span className={`hc-tally-item hc-tally-${item.key}`} key={item.key}><strong>{item.value}</strong> {item.label}</span>
                       ))}
                     </div>
-                    {ordered.length ? (
+                    {ordered.length ? HEALTH_AREAS.map((group) => {
+                      const inGroup = ordered.filter((ratio) => RATIO_AREA[ratio.key] === group.area);
+                      if (group.area === "Sales trend") {
+                        if (salesChange === null || salesStatus === null) return null;
+                        return (
+                          <section className="hc-group" key={group.area}>
+                            <h4 className="hc-group-title">{group.question}</h4>
+                            <div className="hc-list">
+                              <div className={`hc-row hc-${salesStatus}`}>
+                                <div className="hc-toggle hc-static">
+                                  <span className="hc-name">
+                                    <strong>Sales, last 3 months vs the 3 before</strong>
+                                    <small>{salesChange >= 0 ? `Sales are up ${fixed(salesChange, 1)}%.` : `Sales are down ${fixed(Math.abs(salesChange), 1)}%.`} Healthy unless down 5% or more.</small>
+                                  </span>
+                                  <span className="hc-value">{salesChange > 0 ? "+" : ""}{fixed(salesChange, 1)}%</span>
+                                  <span className={`ratio-status ratio-status-${salesStatus}`}>{plain ? PLAIN_STATUS[salesStatus] : ratioStatusLabel(salesStatus)}</span>
+                                  <span className="hc-chevron" aria-hidden="true" />
+                                </div>
+                              </div>
+                            </div>
+                          </section>
+                        );
+                      }
+                      const groupExtras = extras.filter((check) => check.area === group.area);
+                      if (!inGroup.length && !groupExtras.length) return null;
+                      return (
+                      <section className="hc-group" key={group.area}>
+                      <h4 className="hc-group-title">{group.question}</h4>
                       <div className="hc-list">
-                        {ordered.map((ratio) => {
+                        {inGroup.map((ratio) => {
                           const open = selectedRatioKey === ratio.key;
                           const format = (value: number) => (plain && ratio.unit === "x" ? fixed(value) : formatRatioNumber(value, ratio.unit));
                           const own = ratio.comparison_type === "own_baseline" && ratio.comparison_value !== null ? Number(ratio.comparison_value) : null;
@@ -746,13 +860,28 @@ export default function RiskDashboardPage({ businessId }: RiskDashboardPageProps
                             </div>
                           );
                         })}
+                        {groupExtras.map((check) => (
+                          <div className={`hc-row hc-${check.status}`} key={check.metric}>
+                            <div className="hc-toggle hc-static">
+                              <span className="hc-name">
+                                <strong>{check.name}</strong>
+                                <small>{check.detail}</small>
+                              </span>
+                              <span className="hc-value">{check.value}</span>
+                              <span className={`ratio-status ratio-status-${check.status}`}>{plain ? PLAIN_STATUS[check.status as FinancialRatio["status"]] : ratioStatusLabel(check.status as FinancialRatio["status"])}</span>
+                              <span className="hc-chevron" aria-hidden="true" />
+                            </div>
+                          </div>
+                        ))}
                       </div>
-                    ) : (
+                      </section>
+                      );
+                    }) : (
                       <div className="chart-empty-state">Health checks appear after your first complete month.</div>
                     )}
-                    {waiting.length ? (
+                    {waiting.length || salesStatus === null ? (
                       <p className="hc-waiting">
-                        <strong>{plain ? "Waiting for more history:" : "Not yet available:"}</strong> {waiting.map((ratio) => termText(ratio.label)).join(" · ")}
+                        <strong>{plain ? "Waiting for more history:" : "Not yet available:"}</strong> {[...waiting.map((ratio) => termText(ratio.label)), ...(salesStatus === null ? ["Sales trend (needs 6 complete months)"] : [])].join(" · ")}
                       </p>
                     ) : null}
                     <details className="hc-about">
@@ -767,105 +896,6 @@ export default function RiskDashboardPage({ businessId }: RiskDashboardPageProps
                 );
               })() : null}
 
-              {activeTab === "borrowing" ? (() => {
-                const debt = data.debt_assessment;
-                const readiness = data.loan_readiness;
-                const canBorrow = debt && (debt.borrowing.recommendation === "can_borrow" || debt.borrowing.recommendation === "caution");
-                const comfortable = debt?.borrowing.capacity.comfortable;
-                const maximum = debt?.borrowing.capacity.maximum;
-                const firstSentence = (text: string) => say(text).split(/(?<=\.)\s/)[0];
-                return (
-                  <>
-                    <div className="bw-answers">
-                      {debt ? (
-                        <div className={`bw-answer bw-${debtStatusTone(debt.over_indebtedness.status)}`}>
-                          <span className="bw-question">{plain ? "Owe too much?" : "Over-indebted?"}</span>
-                          <strong>{say(debt.over_indebtedness.label)}</strong>
-                          {debt.over_indebtedness.reasons[0] ? <small>{say(debt.over_indebtedness.reasons[0])}</small> : null}
-                        </div>
-                      ) : null}
-                      {debt ? (
-                        <div className={`bw-answer bw-${borrowingTone(debt.borrowing.recommendation)}`}>
-                          <span className="bw-question">{plain ? "Can you borrow more?" : "Should it borrow more?"}</span>
-                          <strong>{say(debt.borrowing.label)}</strong>
-                          <small>
-                            {canBorrow && comfortable?.by_term["24"] != null
-                              ? `${plain ? "Safely" : "Comfortably"} up to ${amountOrNA(comfortable.by_term["24"])} over 24 months`
-                              : debt.borrowing.reasons[0] ? say(debt.borrowing.reasons[0]) : null}
-                          </small>
-                        </div>
-                      ) : null}
-                      {readiness ? (
-                        <div className={`bw-answer bw-${readiness.readiness_level === "High" ? "good" : readiness.readiness_level === "Moderate" ? "warning" : "danger"}`}>
-                          <span className="bw-question"><Term>Financing readiness</Term></span>
-                          <strong>{readiness.readiness_level} · {readiness.score}/100</strong>
-                          <span className="bw-meter" aria-hidden="true"><span style={{ width: `${Math.min(100, Math.max(0, readiness.score))}%` }} /></span>
-                          <small>{firstSentence(readiness.summary)}</small>
-                        </div>
-                      ) : null}
-                    </div>
-
-                    {canBorrow && comfortable && maximum ? (
-                      <section className="bw-card">
-                        <h3>{plain ? "How much you could borrow" : "Borrowing capacity"}</h3>
-                        <table className="bw-capacity">
-                          <thead>
-                            <tr><th>Repay over</th><th><Term>Comfortable new borrowing</Term></th><th><Term>Maximum new borrowing</Term></th></tr>
-                          </thead>
-                          <tbody>
-                            {(["12", "24", "36"] as const).map((term) => (
-                              <tr key={term}><td>{term} months</td><td>{amountOrNA(comfortable.by_term[term])}</td><td>{amountOrNA(maximum.by_term[term])}</td></tr>
-                            ))}
-                            <tr className="bw-capacity-payment"><td>Monthly repayment</td><td>{amountOrNA(comfortable.additional_monthly_payment)}</td><td>{amountOrNA(maximum.additional_monthly_payment)}</td></tr>
-                          </tbody>
-                        </table>
-                      </section>
-                    ) : null}
-
-                    {readiness ? (
-                      <section className="bw-card">
-                        <h3><Term>Explore a proposed repayment</Term></h3>
-                        <p className="bw-card-intro">{plain ? "See whether a monthly payment fits your recent cash. Not a loan approval." : "Compare a proposed monthly payment with recent operating cash flow. Not a loan approval."}</p>
-                        <div className="loan-scenario-inputs">
-                          <label className="field">
-                            <span><Term>Proposed loan amount</Term></span>
-                            <input min="0.01" required step="0.01" type="number" inputMode="decimal" placeholder="0.00" value={proposedAmount} onChange={(event) => setProposedAmount(event.target.value)} />
-                          </label>
-                          <label className="field">
-                            <span><Term>Proposed monthly payment</Term></span>
-                            <input min="0.01" required step="0.01" type="number" inputMode="decimal" placeholder="0.00" value={proposedMonthlyPayment} onChange={(event) => setProposedMonthlyPayment(event.target.value)} />
-                          </label>
-                          <button className="button button-primary" disabled={scenarioLoading || !proposedAmount || !proposedMonthlyPayment} onClick={assessScenario} type="button">
-                            {scenarioLoading ? "Checking…" : termText("Check scenario")}
-                          </button>
-                        </div>
-                        {scenarioError ? <Notice kind="error">{scenarioError}</Notice> : null}
-                        {scenario ? (
-                          <div className={`bw-result bw-${!scenario.available ? "muted" : scenario.assessment === "Strained" ? "danger" : scenario.assessment === "Caution" ? "warning" : "good"}`}>
-                            <strong>{!scenario.available ? "More history needed" : scenario.assessment === "Within observed cash flow" ? (plain ? "Fits your recent cash" : "Within observed cash flow") : scenario.assessment === "Caution" ? (plain ? "Tight but possible" : "Caution") : (plain ? "Too tight" : "Strained")}</strong>
-                            {scenario.available ? (
-                              <span>{plain ? "Left each month after paying" : "Remaining monthly cash flow"}: <b>{money(scenario.remaining_monthly_cash_flow)}</b> of {money(scenario.monthly_operating_cash_flow)}</span>
-                            ) : null}
-                            {scenario.available && scenario.debt_after_loan ? <small>{say(scenario.debt_after_loan.verdict)}.</small> : <small>{say(scenario.message)}</small>}
-                          </div>
-                        ) : null}
-                      </section>
-                    ) : null}
-
-                    {debt || readiness?.key_factors.length ? (
-                      <details className="bw-details">
-                        <summary>See the details</summary>
-                        {readiness?.key_factors.length ? (
-                          <ul className="loan-factor-list">
-                            {readiness.key_factors.map((factor) => <li key={factor}>{say(factor)}</li>)}
-                          </ul>
-                        ) : null}
-                        {debt ? <DebtDetails debt={debt} /> : null}
-                      </details>
-                    ) : null}
-                  </>
-                );
-              })() : null}
 
               {activeTab === "method" ? (
                 <>
@@ -894,19 +924,29 @@ export default function RiskDashboardPage({ businessId }: RiskDashboardPageProps
                   </div>
                 ) : null}
                 <div className="risk-rule-list">
-                  {HEALTH_AREAS.map((group) => (
-                    <div className="risk-rule-item" key={group.question}>
-                      <strong>{group.question}</strong>
-                      <span>{group.checks}</span>
-                    </div>
-                  ))}
                   <div className="risk-rule-item">
                     <strong>How the score adds up</strong>
-                    <span>Each check is green, yellow or red, and belongs to one of the five questions above. For each question only its worst check counts: yellow adds 20 points, red adds 30, so the same problem never counts twice. Under 20 is Healthy. 20 or more is Needs Attention. At Risk needs 60 or more and at least one red, so yellows alone never make it At Risk. It is a checklist, not a prediction.</span>
+                    <p className="rule-note rule-note-top">Each question adds points from its worst check: <b>green 0</b>, <b>yellow 20</b>, <b>red 30</b>.</p>
+                    <div className="rule-table rule-table-score" role="table">
+                      <div className="rule-row rule-head" role="row">
+                        <span role="columnheader">Total score</span>
+                        <span role="columnheader">Result</span>
+                      </div>
+                      <div className="rule-row" role="row"><span role="cell">Under 20</span><span role="cell" className="rule-green">Healthy</span></div>
+                      <div className="rule-row" role="row"><span role="cell">20 or more</span><span role="cell" className="rule-yellow">Needs Attention</span></div>
+                      <div className="rule-row" role="row"><span role="cell">60 or more, with at least one red</span><span role="cell" className="rule-red">At Risk</span></div>
+                    </div>
+                    <p className="rule-note">It is a checklist, not a prediction.</p>
                   </div>
                   <div className="risk-rule-item">
                     <strong>What counts as normal</strong>
-                    <span>For the first six complete months, checks use FINEXT's guide levels. After that, each check is compared with the business's own recent months.</span>
+                    <ul className="rule-steps">
+                      <li><b>First 6 complete months:</b> FINEXT's guide levels (open any check on the Health checks tab to see them).</li>
+                      <li><b>From month 7:</b> the 7 ratios on the Health checks tab are compared with the business's own average of the last 3 periods. 10% worse is yellow, 20% worse is red.</li>
+                      <li>A ratio that is still good by the guide can only go to yellow, never red.</li>
+                      <li>The other checks always use the guide: cash left (under 1 month), customers owing (30+ days), supplier bills (45+ days), debts larger than everything owned, and sales down 5%+ over 3 months.</li>
+                    </ul>
+                    <p className="rule-note">Example: a café that always spends about half its sales on running costs is above the guide, but that is normal for it, so it shows as good.</p>
                   </div>
                 </div>
                 </>

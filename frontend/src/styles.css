@@ -1816,3 +1816,47 @@ select::-ms-expand { display: none; }
 /* Month-end extra cost rows: just cost type, amount and remove. */
 .me-extra-row { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto; }
 @media (max-width: 640px) { .me-extra-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; } }
+
+/* How scoring works: one table per question (Check | Green | Yellow | Red) */
+.rule-table { display: grid; margin-top: 6px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--surface, #fff); }
+.rule-row { display: grid; grid-template-columns: minmax(0, 1.6fr) repeat(3, minmax(0, 1fr)); }
+.rule-table-score .rule-row { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
+.rule-row + .rule-row { border-top: 1px solid var(--line); }
+.rule-row > span { padding: 9px 12px; font-size: 14px; line-height: 1.35; color: var(--ink); }
+.rule-head > span { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); background: var(--canvas); }
+.rule-row > .rule-green { background: #EAF6EF; color: #1F6B47; }
+.rule-row > .rule-yellow { background: #FFF6DE; color: #7A5200; }
+.rule-row > .rule-red { background: #FDECEA; color: #9B2A20; }
+.rule-head > .rule-green { background: #D5EEDF; }
+.rule-head > .rule-yellow { background: #FCEBBE; }
+.rule-head > .rule-red { background: #F9D6D2; }
+.rule-note { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
+.rule-note-top { margin-top: 2px; color: var(--ink); font-size: 14px; }
+@media (max-width: 640px) {
+  .rule-table:not(.rule-table-score) .rule-head { display: none; }
+  .rule-table:not(.rule-table-score) .rule-row { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .rule-table:not(.rule-table-score) .rule-name { grid-column: 1 / -1; font-weight: 600; }
+  .rule-table:not(.rule-table-score) .rule-row > [data-label]::before { content: attr(data-label); display: block; font-size: 11px; font-weight: 700; text-transform: uppercase; opacity: .75; }
+}
+
+/* Health checks tab: grouped under the same five questions */
+.hc-group { display: grid; gap: 8px; margin-top: 16px; }
+.hc-group-title { margin: 0; color: var(--ink); font-size: 15px; font-weight: 700; }
+.hc-static { cursor: default; }
+.hc-static:hover { background: transparent; }
+.hc-static .hc-chevron { width: 16px; }
+.ratio-gauge-own-note { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+.rule-steps { margin: 4px 0 0; padding-left: 18px; display: grid; gap: 4px; color: var(--ink); font-size: 14px; line-height: 1.45; }
+.ratio-simple { display: grid; gap: 4px; }
+.ratio-simple p { margin: 0; color: var(--ink); font-size: 14px; line-height: 1.5; }
+.ratio-money { display: grid; gap: 2px; margin-bottom: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--canvas); max-width: 460px; }
+.ratio-money-head { margin-bottom: 4px; color: var(--muted); font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
+.ratio-money-row { display: flex; justify-content: space-between; gap: 16px; color: var(--ink); font-size: 14px; }
+.ratio-money-row > span:last-child { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ratio-money-total { padding-top: 4px; border-top: 1px solid var(--line); font-weight: 700; }
+.ratio-money-result { padding-top: 4px; border-top: 1px dashed var(--line); color: var(--muted); }
+.ratio-money-result > span:last-child { color: var(--ink); font-weight: 700; }
+.ratio-bands { margin: 4px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; max-width: 460px; }
+.ratio-bands li { display: grid; grid-template-columns: 12px 1fr auto; align-items: center; gap: 8px; font-size: 14px; color: var(--ink); }
+.ratio-bands i { width: 10px; height: 10px; border-radius: 50%; }
+.ratio-bands b { font-variant-numeric: tabular-nums; white-space: nowrap; }
