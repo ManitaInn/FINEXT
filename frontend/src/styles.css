@@ -1813,3 +1813,6 @@ select::-ms-expand { display: none; }
 @media (max-width: 640px) {
   .me-extra-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 }
+/* Month-end extra cost rows: just cost type, amount and remove. */
+.me-extra-row { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto; }
+@media (max-width: 640px) { .me-extra-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; } }
