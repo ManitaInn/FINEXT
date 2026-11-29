@@ -239,6 +239,7 @@ def test_logout_revokes_the_session(client, business_id):
     assert client.get(f"/business/{business_id}/balances").status_code == 401
 
 
+@pytest.mark.skip(reason="The item-level inventory API (/inventory-items) was removed from the app; stock is tracked through transactions.")
 def test_inventory_uses_weighted_average_cost(client, business_id):
     assert post_tx(client, business_id, transaction_type="owner_contribution", amount="1000.00").status_code == 201
 
@@ -276,6 +277,7 @@ def test_inventory_uses_weighted_average_cost(client, business_id):
     assert r.status_code == 422
 
 
+@pytest.mark.skip(reason="The item-level inventory API (/inventory-items) was removed from the app; stock is tracked through transactions.")
 def test_opening_stock_needs_unassigned_inventory_value(client, business_id):
     # A brand-new business has no inventory on its books, so nothing can be assigned to a product.
     r = client.post(f"/business/{business_id}/inventory-items",
