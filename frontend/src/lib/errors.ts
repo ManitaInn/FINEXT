@@ -1,5 +1,9 @@
 import { ApiError } from "./api";
 
+/** Shown when starting balances fail the accounting equation check. */
+export const BALANCE_ERROR =
+  "What you own must equal what you owe plus the owner's share. Check the amounts, or leave Owner's money in blank and FINEXT will work it out for you.";
+
 export function describeError(error: unknown): string {
   if (error instanceof ApiError) {
     const detail = error.detail;
@@ -11,8 +15,9 @@ export function describeError(error: unknown): string {
         }
         return [];
       });
-      if (messages.some((message) => message.toLowerCase().includes("opening balances must satisfy"))) {
-        return "These starting balances don't add up. The business's assets must equal its loans and bills owed, plus owner equity. Check the amounts, or leave Owner equity blank to calculate it automatically.";
+      // Backend (schemas/business.py): "opening amounts must balance: ..."; older wording kept too.
+      if (messages.some((message) => /opening (amounts must balance|balances must satisfy)/i.test(message))) {
+        return BALANCE_ERROR;
       }
       return "Some information is missing or invalid. Review your entries and try again.";
     }

@@ -2,7 +2,7 @@ import { Fragment, useEffect, useState, type FormEvent } from "react";
 import { ArrowRight, LoaderCircle, Plus, RotateCcw, Trash2 } from "lucide-react";
 
 import { api, type OpeningPosition, type OpeningPositionCreate, type PartyOpeningBalance, type UUID } from "../lib/api";
-import { describeError } from "../lib/errors";
+import { BALANCE_ERROR, describeError } from "../lib/errors";
 import { Term } from "../lib/wording";
 import Notice from "../components/Notice";
 import PageHeading from "../components/PageHeading";
@@ -258,7 +258,7 @@ export default function OpeningPositionPage({ businessId, onComplete }: OpeningP
         <div className="opening-confirm-backdrop" onClick={(event) => { if (event.target === event.currentTarget) setError(null); }}>
           <section className="opening-confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="opening-error-title" aria-describedby="opening-error-copy">
             <span className="eyebrow">CHECK YOUR ENTRIES</span>
-            <h2 id="opening-error-title">A required entry is missing or invalid</h2>
+            <h2 id="opening-error-title">{error === BALANCE_ERROR ? "Your starting balances don't add up" : "A required entry is missing or invalid"}</h2>
             <p id="opening-error-copy">{error}</p>
             <div className="opening-confirm-actions">
               <button className="button button-primary" type="button" autoFocus onClick={() => setError(null)}>Review entries</button>
