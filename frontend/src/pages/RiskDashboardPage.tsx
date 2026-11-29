@@ -766,7 +766,7 @@ export default function RiskDashboardPage({ businessId }: RiskDashboardPageProps
           <button className="risk-analysis-toggle" type="button" aria-expanded={analysisOpen} onClick={toggleAnalysis}>
             <span>
               <strong>{analysisOpen ? "Hide full analysis" : "See full analysis"}</strong>
-              <small>Monthly trends, health checks, borrowing and how the score works</small>
+              <small>Monthly trends, health checks and how the score works</small>
             </span>
             <ChevronDown size={18} />
           </button>
